@@ -24,6 +24,7 @@ SpaceCraft is a home-interiors design canvas. A floor plan is traced, rooms are 
 |---|---|
 | `prototype-3/` | v3, the designer canvas: plan tracing and editing, layouts, design checks, 3D, drawings, cut lists |
 | `prototype-3/data/` | The catalogue (list prices only), finishes, 3D models, thumbnails, sample briefs and plans, designs made ahead |
+| `prototype-3/data/v2/` | SKU Creator V2's own 3D models (GLB) and thumbnails, as its SpaceCraft export makes them; V2's catalogue file itself is not here |
 | `prototype-4/app/` | v4, the same canvas run by a design agent (most of its `js/` and `data/` link to v3's) |
 | `prototype-4/agent/` | A small server-side design agent |
 | `prototype-4/external/` | v4 for visitors: society and flat, a first design in 3D, a conversation to change it |
@@ -36,7 +37,7 @@ This is a public copy. It leaves out:
   `js/kept_prices.js`, `js/budget_fit.js`, `js/quote_summary.js`, `js/hl_grades.js`) and the pricing policy;
 - the figures from delivered homes (each room's budget share, the kitchen kit's usage), sales trends and the
   SKU Creator V2 catalogue export;
-- makers' and vendors' photos and third-party 3D Warehouse models, which may not be republished;
+- makers' and vendors' photos, third-party 3D Warehouse models, and the 35 V2 models textured from store photos, which may not be republished;
 - customer homes, keys and the deployed build.
 
 So the canvas does not run as it is: it needs the pricing code and a catalogue release. The docs describe how pricing
