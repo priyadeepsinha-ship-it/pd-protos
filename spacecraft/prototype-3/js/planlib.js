@@ -371,6 +371,9 @@
   // a home saved: the plan learns the rooms the designer changed, and counts the home
   async function learn(homeRec){
     if(practice() || !SC_PLAN || !SC_PLAN.id) return;
+    // designers and admins teach the plans; a sales person or a FOCO partner in simple mode never does (PD, 11 Dec 2026:
+    // one person's try-out became the next home's first design; js/mode.js)
+    if(window.SCMode && !SCMode.canTeach()) return;
     const p=current && current.id===SC_PLAN.id ? current : await get(SC_PLAN.id);
     // the deployed build learns only from a locked quotation (PD, 21 Oct 2026): many designers share its plans, and one
     // home's unfinished design taught the plan two beds and a removed loft. A design someone locked teaches the next one;

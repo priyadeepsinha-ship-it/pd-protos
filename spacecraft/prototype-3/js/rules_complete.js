@@ -800,6 +800,20 @@
     if(filled || cut || level || made) note(`${label(room)}: its lofts made to the units under them${filled ? `, ${filled} open end${filled>1?'s':''} closed by a wall filler under the loft's side panel${cut ? ` (${cut} beside a window or the chimney, the unit a step narrower)` : ''}` : ''}${level ? `, every loft at one height (${level} made to it)` : ''} (Loft CID: the loft's shutters in line with the units below).`);
     return true;
   }
+  // a window's blind or curtains, picked on the window (PD, 11 Dec 2026: "The window here should ideally have an option to
+  // have blinds"): what dresses it now taken off, then a roller or roman blind in the window, or a curtain pair from the
+  // rod to the floor (sheer, eyelet, pleated, blackout), or nothing. Priced by SKU Creator at its width, as the rule's are
+  const DRESS_NOW=(room, o)=>{ const F=FTpx(), side=o.getAttr('side'), off=o.getAttr('off'), wft=(o.getAttr('wpx')||0)/F;
+    return layer.find('.modular').filter(g=>roomOf(g)===room && sideOf(g)===side && Math.abs(along(room, side, g)-off)<Math.max(F, wft*F/2) && ((defOf(g)||{}).d2==='hlcurtain' || ((defOf(g)||{}).hl||{}).role==='pelmet')); };
+  window.HL_WINDOW_DRESS = (o, look) => {
+    const room=o && (o.room || (typeof roomOf==='function' ? roomOf(o) : null)); if(!room) return { ok:false, why:'not in a room' };
+    if(look===undefined){ const g=DRESS_NOW(room, o).find(g=>(defOf(g)||{}).d2==='hlcurtain'), h=g && (defOf(g).hl||{}); return { ok:true, now:h ? (h.kind==='blind' ? h.style : (/sheer/i.test(h.name) ? 'sheer' : /blackout/i.test(h.name) ? 'blackout' : h.style || 'eyelet')) : null, name:h ? h.name : null }; }
+    DRESS_NOW(room, o).forEach(g=>g.destroy());
+    if(look && look!=='none'){ const id=curtainId(look); if(!id) return { ok:false, why:'none in the catalogue' };
+      if(!dressWindow(room, o, { look }, id, false)) return { ok:false, why:'no room for it at this window' }; }
+    if(typeof updateSummary==='function') updateSummary(); layer.batchDraw(); if(typeof refresh3DIfActive==='function') refresh3DIfActive();
+    return { ok:true };
+  };
   window.HL_KITCHEN_LOFTS = room => { if(!room) return false; const r=kitchenLofts(room); if(window.HL_SIDES) HL_SIDES('fresh', room); layer.batchDraw(); return r; };
   // a designer's change opens or closes the ends of what stood beside it: those units' side panels priced on them, and no
   // other unit's (js/hl_complete.js HL_SIDES 'edit'; kept prices hold for the rest)
@@ -1094,10 +1108,21 @@
         // behind the wall unit above the wash basin or sink in the kitchen. Just place it inside there"): a closed unit (not
         // glass) the purifier fits in, 18 mm boards round it
         for(const sk of sinks){ const side=sideOf(sk), cs=along(K, side, sk);
-          const over=mine.filter(g=>sideOf(g)===side && ((defOf(g)||{}).hl||{}).group==='Wall' && !((defOf(g)||{}).hl||{}).glass && !/Filler$/.test(((defOf(g)||{}).hl||{}).role||'') && (([a,b])=>cs>a && cs<b)(spanOf(side, g)))
+          // over the sink, else the nearest beside it, left or right, within 1200 mm of the sink's middle (PD, 11 Dec 2026:
+          // "It sits behind the wall cabinet, inside a wall cabinet, which you can open and see the filter there"); never a
+          // loft (mounted over the wall row) or a glass unit
+          const off=g=>(([a,b])=>Math.max(0, a-cs, cs-b))(spanOf(side, g));
+          const over=mine.filter(g=>sideOf(g)===side && ((defOf(g)||{}).hl||{}).group==='Wall' && !((defOf(g)||{}).hl||{}).glass && !/Filler$|^loft/i.test(((defOf(g)||{}).hl||{}).role||'') && !/LOFT/i.test(String(((defOf(g)||{}).hl||{}).code||'')) && ((defOf(g)||{}).mountFt||0)<7 && off(g)<=1200*MM)
+            .sort((p, q)=>off(p)-off(q))
             .filter(g=>{ const d=defOf(g), uw=(g.getAttr('wft')||d.wFt||0)*304.8, uh=(g.getAttr('hft')||d.heightFt||0)*304.8, ud=(g.getAttr('dft')||d.depthFt||0)*304.8;
-              return (S.w||0)*304.8<=uw-36 && (S.h||0)*304.8<=uh-36 && (S.d||0)*304.8<=ud-20; });
+              const pw=(S.w||0)*304.8, ph=(S.h||0)*304.8, pd=(S.d||0)*304.8; if(ph>uh-36) return false;
+              return (pw<=uw-36 && pd<=ud-20) || (pd<=uw-36 && pw<=ud-20); });
           for(const g of over){ const n=onWall(id, side, along(K, side, g), ((defOf(g).mountFt||0)+18/304.8), 22); if(!n) continue;
+            // turned side on where it is deeper than the unit and narrower than it is deep (the catalogue's 399 mm deep RO in a
+            // 371 mm wall unit)
+            const d=defOf(g), ud=(g.getAttr('dft')||d.depthFt||0)*304.8;
+            if((S.d||0)*304.8>ud-20){ const dl=((S.w||0)-(S.d||0))/2*F, nv={ T:[0,1], B:[0,-1], L:[1,0], R:[-1,0] }[side];
+              n.rotation(n.rotation()+90); n.position({ x:n.x()+nv[0]*dl, y:n.y()+nv[1]*dl }); n.setAttr('turned', true); }
             n.setAttrs({ housedIn:g.getAttr('uid')||null }); return true; } }
         for(const sk of sinks){ const side=sideOf(sk), cs=along(K, side, sk), [sa, sb]=spanOf(side, sk);
           let free=counters.filter(g=>sideOf(g)===side).map(g=>spanOf(side, g));
@@ -1144,29 +1169,26 @@
     if(role==='curtain'){ const m=list.find(id=>String((MODULES[id].hl||{}).style||'').startsWith(look)); if(m) return m; }   // 'pleat' is the pleated one
     return list[0] || ((window.HL_FURNISH||{}).curtain||[])[0] || null;
   }
-  function curtains(s){
-    const d=s.decor||{}; if(!d.curtains) return;
-    const target=scopeRooms(d.curtains).filter(r=>!['toilet','stoilet','balcony','utility','service'].includes(rtype(r)));
-    const pelmetRooms=new Set(scopeRooms(d.pelmet)), done=[], F=FTpx(), WH=(typeof WALL_H!=='undefined' ? WALL_H : 9);
-    target.forEach(room=>{
-      const look=lookFor(s, room), id=curtainId(look.look); if(!id) return;
-      const def=MODULES[id], blind=(def.hl||{}).kind==='blind';
-      (room.openings||[]).filter(o=>o.getAttr('openType')==='window' || (o.getAttr('openType')==='door' && o.getAttr('slide'))).forEach(o=>{
+  // one window (or sliding door) dressed: its curtain pair from the rod to the floor, or a blind in the window; false when
+  // it has one already or none fits
+  function dressWindow(room, o, look, id, pelmet){
+    const F=FTpx(), WH=(typeof WALL_H!=='undefined' ? WALL_H : 9), def=MODULES[id], blind=(def.hl||{}).kind==='blind';
+
         const side=o.getAttr('side'), off=o.getAttr('off'), wft=(o.getAttr('wpx')||0)/F, slide=o.getAttr('openType')==='door';
-        if(wft<1) return;
+        if(wft<1) return false;
         // a window that has its curtain already (a layout the plan learned, laid before this) is not curtained again (22 Oct
         // 2026: on the WhatsApp plan the learned living kept its curtains and curtain boxes, and a second set went over them)
         const at=g=>Math.abs(along(room, side, g)-off)<Math.max(F, wft*F/2);
-        if(layer.find('.modular').some(g=>roomOf(g)===room && sideOf(g)===side && at(g) && ((defOf(g)||{}).d2==='hlcurtain' || ((defOf(g)||{}).hl||{}).role==='pelmet'))){ done.push(label(room)); return; }
+        if(layer.find('.modular').some(g=>roomOf(g)===room && sideOf(g)===side && at(g) && ((defOf(g)||{}).d2==='hlcurtain' || ((defOf(g)||{}).hl||{}).role==='pelmet')))return true;
         const head=slide ? (o.getAttr('dh')||7) : (o.getAttr('head')||7), sill=slide ? 0 : (o.getAttr('sill')||3);
         let g, L, mount, drop;
         if(blind && !slide){ L=wft; mount=sill; drop=Math.max(1.5, head-sill); }
         else { L=Math.min(wft+1.0, sideLen(room, side)/F-0.3); const rod=Math.min(WH-0.35, head+0.5); mount=0.06; drop=rod-mount; }
-        g=keepIn(placeModAt(blind && slide ? (curtainId(rtype(room)==='bed' ? 'pleat' : 'sheer')||id) : id, room, side, off, L), room); if(!g) return;
+        g=keepIn(placeModAt(blind && slide ? (curtainId(rtype(room)==='bed' ? 'pleat' : 'sheer')||id) : id, room, side, off, L), room); if(!g) return false;
         // the colour the brief asked for: the store design nearest it where the SKU lists its designs, else a tint
         const near=window.HL_FABRIC_NEAR && look.colour ? HL_FABRIC_NEAR(defOf(g).hl, look.colour) : null;
         g.setAttrs({ hft:drop, mountFt:mount, finish:near ? 'fab:'+near.id : look.colour && /^#/.test(look.colour) ? look.colour : 'asis' }); redrawModule(g); repriceModule(g);
-        if(pelmetRooms.has(room) && !blind){
+        if(pelmet && !blind){
           const pid=((window.HL_ROLE||{}).pelmet||[]).slice().sort((a,b)=>((MODULES[b].sizes||{}).w||{max:0}).max-((MODULES[a].sizes||{}).w||{max:0}).max)[0];
           const p=pid && placeModAt(pid, room, side, off);
           if(p){ makeWidth(p, L);
@@ -1179,7 +1201,17 @@
               const cut=H ? ox : oy, low=H ? b.x+b.width/2<r.x+r.width/2 : b.y+b.height/2<r.y+r.height/2, w0=p.getAttr('wft');
               const w=makeWidth(p, w0-cut/F), dc=(w0-w)*F/2*(low ? 1 : -1); if(H) p.x(p.x()+dc); else p.y(p.y()+dc); }); }
         }
-        done.push(label(room));
+    return true;
+  }
+  function curtains(s){
+    const d=s.decor||{}; if(!d.curtains) return;
+    const target=scopeRooms(d.curtains).filter(r=>!['toilet','stoilet','balcony','utility','service'].includes(rtype(r)));
+    const pelmetRooms=new Set(scopeRooms(d.pelmet)), done=[], F=FTpx(), WH=(typeof WALL_H!=='undefined' ? WALL_H : 9);
+    target.forEach(room=>{
+      const look=lookFor(s, room), id=curtainId(look.look); if(!id) return;
+      const def=MODULES[id], blind=(def.hl||{}).kind==='blind';
+      (room.openings||[]).filter(o=>o.getAttr('openType')==='window' || (o.getAttr('openType')==='door' && o.getAttr('slide'))).forEach(o=>{
+        if(dressWindow(room, o, look, id, pelmetRooms.has(room))) done.push(label(room));
       });
     });
     if(done.length) note(`Curtains and blinds made to ${done.length} window${done.length>1?'s':''} (${[...new Set(done)].join(', ')}), from the rod to the floor, a blind in the window; priced by SKU Creator at each width.`);
@@ -1559,7 +1591,7 @@
               for(const s of [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 2.5, -2.5, 3, -3]){ if(Math.abs(s)*F>half) continue; m.position({ x:at.x+ax*s*F, y:at.y+ay*s*F });
                 if(roomOf(m)===room && !inZone(m) && !hits(m, rest(m))){ if(m!==n) n.destroy(); note(`${label(room)}: ${m===n ? name+' moved along the sofa' : 'a smaller centre table in front of the sofa'}, clear of the way in from the foyer.`); return; } }
               if(m!==n) m.destroy(); else n.position(at); } } }
-        if(placeFree(n, /chair|ott|pouf|bench/i.test(id) ? 'ottoman' : 'other') && !inZone(n)) { note(`${label(room)}: ${name} moved clear of the way in from the foyer.`); return; }
+        if(placeFree(n, /chair|ott|pouf|bench|settee|diwan/i.test(id) ? 'ottoman' : 'other') && !inZone(n)) { note(`${label(room)}: ${name} moved clear of the way in from the foyer.`); return; }
         note(`${label(room)}: ${name} left out of the way in from the foyer.`); n.destroy(); });
     }));
     // 4. wallpaper: none in a room too small to show it (a lobby or strip under 45 sq ft or 6 ft wide), so two papers
@@ -1670,7 +1702,18 @@
     return false;
     function placeIn(room){
     if(kind==='ottoman'){ const sofa=layer.find('.sku').find(x=>roomOf(x)===room && isSofaN(x));
-      if(sofa){ const r=sofa.rotation()*Math.PI/180, ax=Math.cos(r), ay=Math.sin(r), half=(sofa.getAttr('wft')||6)*F/2+w/2+0.4*F;
+      // a settee, bench or diwan (3 ft or wider) never stands in a line beside the sofa: it closes the group at right angles
+      // to it round the same centre table, as the 2-seater of a 3+2, else it goes on a free wall of its own (PD, 11 Dec
+      // 2026: "a settee kept next to the sofa, clustered"; docs/31_wall_treatments.md: 1 of 21 pins lined one up so).
+      // A pouf or a small ottoman still sits at the sofa's end
+      const settee=w>=3*F || /settee|bench|diwan/i.test((n.getAttr('skuId')||'')+' '+(n.getAttr('name')||''));
+      if(sofa && settee){ const tbl=layer.find('.sku').find(x=>x!==n && roomOf(x)===room && /coffee|centre table|center table/i.test((x.getAttr('skuId')||'')+' '+(x.getAttr('name')||'')) && !/side[- _]?table|LF-ST-/i.test(x.getAttr('skuId')||''));
+        if(tbl){ const sc={ x:sofa.x(), y:sofa.y() }, tc={ x:tbl.x(), y:tbl.y() };
+          const L=Math.hypot(tc.x-sc.x, tc.y-sc.y)||1, ux=(tc.x-sc.x)/L, uy=(tc.y-sc.y)/L, px=-uy, py=ux;
+          const half=Math.max(tbl.getAttr('wft')||3, tbl.getAttr('dft')||2)*F/2+1.5*F+d/2;   // 1.5 ft to the table, as the sofa
+          for(const s of [1, -1]){ const fx=-px*s, fy=-py*s, rot=((Math.round(Math.atan2(-fx, fy)*180/Math.PI/90)*90)%360+360)%360;
+            if(tryAt(tc.x+px*s*half, tc.y+py*s*half, rot)) return true; } } }
+      else if(sofa){ const r=sofa.rotation()*Math.PI/180, ax=Math.cos(r), ay=Math.sin(r), half=(sofa.getAttr('wft')||6)*F/2+w/2+0.4*F;
         for(const s of [1, -1]) if(tryAt(sofa.x()+ax*half*s, sofa.y()+ay*half*s, sofa.rotation())) return true; } }
     if(kind==='console' || kind==='ottoman' || kind==='mandir'){
       for(const side of ['T','B','L','R'].sort((x, y)=>{ const [a1,b1]=longestClearOnSide(room, x), [a2,b2]=longestClearOnSide(room, y); return (b2-a2)-(b1-a1); })){
@@ -2208,7 +2251,12 @@
         addSku(f.id, !!acc); const g=layer.find('.sku').slice(-1)[0]; if(!g || g.getAttr('skuId')!==f.id) continue;
         g.position(at); g.rotation(rot); const others=layer.find('.modular').concat(layer.find('.sku')).filter(o=>o!==n && o!==g && standing(o));
         const space=window.SCSpace ? SCSpace.of(room) : [room];
-        if(space.some(r=>insideRoom(g, r)) && !hits(g, others) && !SR('inTheWay', g, before)){ n.destroy(); did.push(`a ${String(f.name).replace(/\s*(by|-)\s+[A-Z][^,]*$/, '').toLowerCase()}`); return; }
+        // where the laid set stood, else the nearest spot up to 2 ft from it, half a foot at a time (PD, 11 Dec 2026: a set
+        // centred in its bay, its larger 6-seater a foot off the main door's floor at Aston Park's E3a)
+        const steps=[[0, 0]]; for(let r=0.5; r<=2; r+=0.5) for(const [ux, uy] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]) steps.push([ux*r, uy*r]);
+        const stands=()=>space.some(r=>insideRoom(g, r)) && !hits(g, others) && !SR('inTheWay', g, before);
+        const ok=steps.find(([dx, dy])=>{ g.position({ x:at.x+dx*FTpx(), y:at.y+dy*FTpx() }); return stands(); });
+        if(ok){ n.destroy(); did.push(`a ${String(f.name).replace(/\s*(by|-)\s+[A-Z][^,]*$/, '').toLowerCase()}${ok[0] || ok[1] ? `, ${Math.hypot(ok[0], ok[1]).toFixed(1)} ft from where the rules laid the set, clear of the ways` : ''}`); return; }
         g.destroy(); } });
     if(did.length) note(`Living: one set in the ${t.name} colours: ${did.join(', ')}.`);
   }

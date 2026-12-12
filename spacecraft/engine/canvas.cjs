@@ -12,7 +12,7 @@ const P3 = process.env.SC_ENGINE_SCRIPTS || path.join(ROOT, 'prototype-3')
 const SKIP = new Set(['js/view3d.js', 'js/walk3d.js', 'js/light3d.js', 'js/edit3d.js', 'js/photoreal.js', 'js/claude_client.js', 'js/chat.js',
   'js/finder.js', 'js/journey.js', 'js/real3d.js', 'js/look3d.js', 'js/catalogue_sync.js', 'js/catalogue_menu.js', 'js/drawings_export.js'])   // quote_summary.js loads (its page work is inside functions): SCQuote.rooms() is the two-level quote the customer app leads with (18 Oct 2026)   // plantrace.js stays: opening a home clears the last plan through it
 // files a copy may not have: Atom's room budget model is this Mac's only (engine/room-budgets.mjs); without it the old split
-const OPTIONAL = new Set(['data/room_budgets.js', 'data/kitchen_kit.js'])   // and the kitchen kit, from Atom's usage (6 Dec 2026): without it the kitchen panel has no boxes
+const OPTIONAL = new Set(['data/room_budgets.js', 'data/kitchen_kit.js', 'data/v3_catalogue.js', 'data/v3_kitchen.js'])   // and the kitchen kit, from Atom's usage (6 Dec 2026): without it the kitchen panel has no boxes; and SKU Creator V3's live units (engine/v3-catalogue.mjs, 11 Dec 2026): without them the kitchen is SpaceCraft's own units; and V3's drawn preview (data/v3_kitchen.js, 10 Dec 2026), left out of the deployed build like Atom's files
 const noop = () => {}
 // a stand-in is in no document: walking up its parents (Konva does, removing a layer's canvas) ends at once
 const NO_PARENT = new Set(['parentNode', 'parentElement', 'ownerDocument', 'nextSibling', 'previousSibling', 'firstChild', 'lastChild', 'offsetParent'])

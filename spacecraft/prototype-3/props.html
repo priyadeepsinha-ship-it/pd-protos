@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SpaceCraft · Kitchen props</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Every kitchen prop of js/props3d.js under the 3D view's own light: js/light3d.js's presets and js/look3d.js's room
+     reflection, soft shadows and glow, on a counter at a home's scale. Local, no network: system fonts, three.js from js/lib. -->
+<style>
+  :root{ --ink:#1b2230; --mute:#646363; --line:#e3e6ec; --brand:#284180; --bg:#f4f2ee; }
+  *{ box-sizing:border-box; }
+  html, body{ margin:0; height:100%; font:14px/1.4 Lato, -apple-system, "Helvetica Neue", Arial, sans-serif; color:var(--ink); background:var(--bg); }
+  header{ display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:9px 14px; border-bottom:1px solid var(--line); background:#fff; min-height:52px; }
+  header h1{ font-size:15px; margin:0 4px 0 0; }
+  .n{ color:var(--mute); font-size:12.5px; }
+  .seg{ display:flex; background:#eceff4; border-radius:10px; padding:3px; }
+  .seg button{ border:0; background:none; padding:6px 10px; border-radius:7px; font:700 12.5px Lato, -apple-system, Arial, sans-serif; color:#4a4f59; cursor:pointer; }
+  .seg button.on{ background:#fff; color:var(--brand); box-shadow:0 1px 3px rgba(20,30,60,.18); }
+  label.ck{ display:flex; align-items:center; gap:6px; font-weight:700; font-size:12.5px; color:#4a4f59; }
+  main{ display:grid; grid-template-columns:360px 1fr; height:calc(100% - 52px); }
+  aside{ overflow:auto; border-right:1px solid var(--line); background:#fff; padding:8px 10px 24px; }
+  aside h3{ font-size:11.5px; text-transform:uppercase; letter-spacing:.07em; color:var(--mute); margin:16px 4px 6px; }
+  .k{ margin-bottom:10px; } .k > b{ display:flex; justify-content:space-between; font-size:13px; margin:0 3px 5px; } .k > b small{ color:var(--mute); font-weight:400; }
+  .grid{ display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
+  .t{ border:1px solid var(--line); border-radius:8px; overflow:hidden; cursor:pointer; background:#ebe7e0; padding:0; text-align:left; font:inherit; }
+  .t canvas{ display:block; width:100%; aspect-ratio:4/3; }
+  .t span{ display:block; font-size:11px; padding:3px 6px 4px; color:#3a3f48; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; background:#fff; }
+  .t.on{ outline:2px solid var(--brand); outline-offset:-1px; }
+  #stage{ position:relative; overflow:hidden; } #stage > canvas{ width:100%; height:100%; display:block; }
+  #info{ position:absolute; left:14px; bottom:14px; background:rgba(255,255,255,.93); border:1px solid var(--line); border-radius:10px; padding:9px 13px; font-size:12.5px; max-width:min(560px, 70%); box-shadow:0 8px 24px -14px rgba(20,30,60,.4); }
+  #info b{ font-size:13.5px; } #info .m{ color:var(--mute); } #info table{ border-collapse:collapse; margin-top:4px; } #info td{ padding:1px 10px 1px 0; } #info td.r{ text-align:right; font-variant-numeric:tabular-nums; } #info .over{ color:#b42318; font-weight:700; }
+  #v3Light{ display:none !important; } #busy:empty{ display:none; }
+  #busy{ position:absolute; right:14px; top:12px; font-size:12px; color:var(--mute); background:rgba(255,255,255,.9); border-radius:8px; padding:4px 9px; }
+  body.shot header, body.shot aside, body.shot #info, body.shot #busy{ display:none; } body.shot main{ grid-template-columns:1fr; height:100%; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Kitchen props</h1><span class="n" id="count"></span>
+  <div class="seg" id="view"><button data-v="kind">One kind</button><button data-v="prop">Close up</button><button data-v="counter">A counter</button></div>
+  <div class="seg" id="light"><button data-l="day">Daylight</button><button data-l="eve">Evening</button><button data-l="neutral">Neutral</button></div>
+  <label class="ck" title="As the walkthrough and the room photos light a room: less sun, more of the sky's bounce"><input type="checkbox" id="indoor"> Indoors</label>
+  <div class="seg" id="glass" title="Real glass bends what is behind it; clear glass is lighter on the frame"><button data-g="transmission">Real glass</button><button data-g="clear">Clear glass</button></div>
+  <span class="n" id="fps"></span>
+</header>
+<main><aside id="sheet"></aside><section id="stage"><div id="info"></div><div id="busy"></div></section></main>
+
+<script>let v3_renderer=null, v3_scene=null, v3_container=null;   // the names js/light3d.js and js/look3d.js light (js/view3d.js's own)</script>
+<script src="js/lib/three.min.js"></script>
+<script src="js/lib/OrbitControls.js"></script>
+<script src="js/light3d.js?v=10"></script>
+<script src="js/look3d.js?v=1"></script>
+<script src="js/props3d.js?v=1"></script>
+<script>
+(function(){
+  const FT=304.8, mm=v=>v/FT, P=window.SCProps3D, Q=new URLSearchParams(location.search), $=id=>document.getElementById(id);
+  if(Q.get('shot')) document.body.classList.add('shot');
+  const stage=$('stage');
+  const r=new THREE.WebGLRenderer({ antialias:true, preserveDrawingBuffer:true });
+  r.setPixelRatio(Math.min(2, window.devicePixelRatio||1)); r.outputEncoding=THREE.sRGBEncoding; r.toneMapping=THREE.ACESFilmicToneMapping; r.toneMappingExposure=0.9;
+  r.shadowMap.enabled=true; r.shadowMap.type=THREE.PCFSoftShadowMap; stage.prepend(r.domElement);
+  const scene=new THREE.Scene(); v3_renderer=r; v3_scene=scene; v3_container=stage;
+
+  // the 3D view's lights as js/view3d.js sets them for a home (span: a 40 ft home), the preset's colours and strengths
+  // from js/light3d.js, the room reflection, VSM shadow and the sun's height from js/look3d.js
+  const span=40;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa0aa, 0.22));
+  const sun=new THREE.DirectionalLight(0xffffff, 1.75); sun.position.set(span*0.6, span*1.6, span*0.5); sun.castShadow=true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias=-0.0004; sun.shadow.normalBias=0.02; sun.shadow.radius=3;
+  { const c=sun.shadow.camera, e=span*0.9; c.left=-e; c.right=e; c.top=e; c.bottom=-e; c.near=0.5; c.far=span*4; c.updateProjectionMatrix(); } scene.add(sun);
+  const fillL=new THREE.DirectionalLight(0xffffff, 0.13); fillL.position.set(-span*0.5, span*0.7, -span*0.5); scene.add(fillL);
+  let lamp=null;
+
+  /* ---------------- the counter they stand on: quartz on base units, a tiled backsplash, a painted wall ---------------- */
+  const room=new THREE.Group(); scene.add(room);
+  const tex=(w, h, draw, rx, ry)=>{ const c=document.createElement('canvas'); c.width=w; c.height=h; draw(c.getContext('2d'), w, h); const t=new THREE.CanvasTexture(c); t.encoding=THREE.sRGBEncoding; t.wrapS=t.wrapT=THREE.RepeatWrapping; t.repeat.set(rx||1, ry||1); t.anisotropy=8; return t; };
+  const L=mm(4200), DEP=mm(600), BACK=-mm(330);
+  const quartz=tex(512, 512, (x, W, H)=>{ x.fillStyle='#ddd5c8'; x.fillRect(0, 0, W, H); let s=3; const R=()=>((s=(s*16807)%2147483647)/2147483647); for(let i=0;i<9000;i++){ const g=R(); x.fillStyle=g<0.5 ? `rgba(120,105,90,${0.1+R()*0.25})` : `rgba(255,255,255,${0.15+R()*0.3})`; x.fillRect(R()*W, R()*H, 1+R()*2, 1+R()*2); } }, 6, 1);
+  const tiles=tex(512, 512, (x, W, H)=>{ x.fillStyle='#bdb3a5'; x.fillRect(0, 0, W, H); const tw=W/2, th=H/8; let s=9; const R=()=>((s=(s*16807)%2147483647)/2147483647);
+    for(let j=0;j<8;j++) for(let i=-1;i<3;i++){ const X=i*tw+(j%2 ? tw/2 : 0), Y=j*th, k=R(); const g=x.createLinearGradient(X, Y, X, Y+th); g.addColorStop(0, `hsl(36,${12+k*6}%,${80+k*5}%)`); g.addColorStop(1, `hsl(34,${12+k*6}%,${75+k*5}%)`); x.fillStyle=g; x.fillRect(X+3, Y+3, tw-6, th-6); x.fillStyle='rgba(255,255,255,0.25)'; x.fillRect(X+3, Y+3, tw-6, 3); } }, 14, 4);
+  const box=(w, h, d, m, x, y, z)=>{ const o=new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.receiveShadow=true; o.castShadow=true; room.add(o); return o; };
+  box(L, mm(40), DEP+mm(20), new THREE.MeshStandardMaterial({ color:'#ffffff', map:quartz, roughness:0.32 }), 0, -mm(20), BACK+(DEP+mm(20))/2);
+  box(L, mm(600), mm(10), new THREE.MeshStandardMaterial({ color:'#ffffff', map:tiles, roughness:0.22 }), 0, mm(300), BACK-mm(5));
+  box(L, mm(1600), mm(10), new THREE.MeshStandardMaterial({ color:'#e4d9c7', roughness:0.92 }), 0, mm(1400), BACK-mm(5));
+  box(L, mm(840), DEP-mm(20), new THREE.MeshStandardMaterial({ color:'#8f9a83', roughness:0.55 }), 0, -mm(40)-mm(420), BACK+(DEP-mm(20))/2-mm(4));
+  for(let i=-3;i<=3;i++) box(mm(4), mm(760), mm(4), new THREE.MeshStandardMaterial({ color:'#5e6656', roughness:0.6 }), i*mm(600), -mm(460), BACK+DEP-mm(20));
+  box(L*1.5, mm(20), mm(4000), new THREE.MeshStandardMaterial({ color:'#cdbfa9', roughness:0.6 }), 0, -mm(890), mm(1200));
+  scene.updateMatrixWorld(true);
+
+  /* ---------------- the light: the canvas's, switched as its Light menu switches it ---------------- */
+  // SCLight.set keeps the choice in this browser; the preview leaves the canvas's own choice as it was
+  const keep=fn=>{ let was=null; try{ was=localStorage.getItem('sc.light.preset'); }catch(e){} fn(); try{ if(was===null) localStorage.removeItem('sc.light.preset'); else localStorage.setItem('sc.light.preset', was); }catch(e){} };
+  let preset=Q.get('light')||'day';
+  function light(k){ preset=k; keep(()=>SCLight.set(k)); if(lamp){ scene.remove(lamp); lamp=null; }
+    // evening: a warm ceiling light over the counter, as js/light3d.js puts one in each room
+    if(k==='eve'){ lamp=new THREE.PointLight(0xffc58a, 1.7, 22, 1.6); lamp.position.set(0, mm(2750)-mm(900)-1.2+mm(300), mm(1400)); scene.add(lamp); }
+    document.querySelectorAll('#light button').forEach(b=>b.classList.toggle('on', b.dataset.l===k)); }
+  SCLight.prepare(scene); light(preset); SCLight.apply(scene); if(window.SCLook) SCLook.apply();
+  if(Q.get('indoor')==='1'){ $('indoor').checked=true; SCLight.indoor(true); }
+
+  /* ---------------- the props ---------------- */
+  const KINDS=P.kinds(), holder=new THREE.Group(); scene.add(holder);
+  $('count').textContent=`${KINDS.length} kinds, ${KINDS.reduce((s, K)=>s+K.variants.length, 0)} variants`;
+  const cam=new THREE.PerspectiveCamera(32, 1, 0.05, 400), ctl=new THREE.OrbitControls(cam, r.domElement); ctl.enableDamping=false; ctl.addEventListener('change', ()=>render());
+  function size(){ const w=stage.clientWidth, h=stage.clientHeight; r.setSize(w, h, false); cam.aspect=w/(h||1); cam.updateProjectionMatrix(); }
+  let frameQ=0; function render(){ if(frameQ) return; frameQ=requestAnimationFrame(()=>{ frameQ=0; r.render(scene, cam); }); }
+  function clear(){ while(holder.children.length) holder.remove(holder.children[0]); }
+  function place(id, variant, x, z, ry){ const g=P.make(id, { variant }); g.position.set(mm(x), 0, mm(z)); if(ry) g.rotation.y=ry; holder.add(g); return g; }
+  // the camera on what is placed, a little above, as a photo of a counter is taken
+  function frame(obj, o){ o=o||{}; scene.updateMatrixWorld(true); const B=new THREE.Box3(); obj.traverse(m=>{ if(m.isMesh && !m.userData.contactShadow){ m.geometry.computeBoundingBox(); B.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld)); } });
+    const c=B.getCenter(new THREE.Vector3()), s=B.getSize(new THREE.Vector3()), el=o.el!=null ? o.el : 0.38, az=o.az||0;
+    const fovV=cam.fov*Math.PI/180, fovH=2*Math.atan(Math.tan(fovV/2)*cam.aspect), d=Math.max((s.x*0.5+s.z*0.3)/Math.tan(fovH/2), (s.y*0.5+s.z*0.3)/Math.tan(fovV/2))*(o.pad||1.25)+s.z*0.5;
+    ctl.target.copy(c); cam.position.set(c.x+Math.sin(az)*Math.cos(el)*d, c.y+Math.sin(el)*d, c.z+Math.cos(az)*Math.cos(el)*d); cam.near=Math.max(0.03, d*0.02); cam.far=d*40; cam.updateProjectionMatrix(); ctl.update(); }
+  function prepared(){ SCLight.prepare(scene); SCLight.apply(scene); if(lamp && !lamp.parent) scene.add(lamp); }
+
+  // one kind: its variants in a row along the counter
+  function showKind(id){ clear(); const K=KINDS.find(k=>k.id===id); let x=0; const gs=K.variants.map(v=>{ const g=place(id, v.id, 0, 0); const w=g.userData.prop.mm.w, d=g.userData.prop.mm.d; g.userData.w=w; g.userData.d=d; return g; });
+    const total=gs.reduce((s, g)=>s+g.userData.w, 0)+70*(gs.length-1); gs.forEach(g=>{ g.position.x=mm(x-total/2+g.userData.w/2); g.position.z=mm(Math.max(-200, -330+g.userData.d/2+40)); x+=g.userData.w+70; });
+    prepared(); frame(holder, { el:0.34 }); info(K, null, gs); render(); }
+  function showProp(id, variant){ clear(); const K=KINDS.find(k=>k.id===id), g=place(id, variant, 0, 0); g.position.z=mm(Math.max(-150, -330+g.userData.prop.mm.d/2+60));
+    prepared(); frame(holder, { el:0.42, az:-0.35, pad:1.35 }); info(K, variant, [g]); render(); }
+  // a counter as the reference photos keep one: boards and a crock at the back, jars in a row, the masala dabba out
+  const COUNTER=[ ['chopping-boards', 'lean-pair', -1820, 'back'], ['utensil-crock', 'stoneware', -1470, 'back'], ['knife-block', 'walnut', -1230, 'back'], ['steel-dabba', 'trio', -830, 'back'],
+    ['masala-dabba', 'glass-lid', -560, 90], ['oil-bottles', 'pair', -250, 'back'], ['glass-jars', 'pantry', 180, 'back'], ['herbs', 'trio', 640, 'back'], ['fruit-bowl', 'mangoes', 820, 110],
+    ['tea-tray', 'chai', 1120, 40], ['cookbooks', 'upright', 1420, 'back'], ['dish-rack', 'steel', 1780, 'back'] ];
+  function showCounter(){ clear(); const gs=[]; COUNTER.forEach(([id, v, x, z])=>{ if(!KINDS.some(k=>k.id===id)) return; const g=place(id, v, x, 0); const d=g.userData.prop.mm.d; g.position.z=mm(z==='back' ? -330+d/2+18 : z); gs.push(g); });
+    prepared(); frame(holder, { el:0.3, pad:1.05 }); info(null, null, gs); render(); }
+
+  function info(K, variant, gs){ const el=$('info'); if(!gs.length){ el.innerHTML=''; return; }
+    const rows=gs.map(g=>{ const s=P.stats(g), k=KINDS.find(q=>q.id===g.userData.prop.kind), v=k.variants.find(q=>q.id===g.userData.prop.variant), over=s.tris>k.budget;
+      return `<tr><td>${K ? v.name : k.name+': '+v.name}</td><td class="r m">${s.w} x ${s.d} x ${s.h} mm</td><td class="r ${over ? 'over' : ''}">${s.tris.toLocaleString('en-IN')} tris</td><td class="r m">${s.meshes} draws</td></tr>`; }).join('');
+    const H=P.held();
+    el.innerHTML=`<b>${K ? K.name : 'A counter'}</b> <span class="m">${K ? `budget ${K.budget.toLocaleString('en-IN')} triangles a prop` : `${gs.length} props`}</span><table>${rows}</table><div class="m" style="margin-top:4px">Made so far, shared by every prop: ${H.materials} materials, ${H.textures} textures, ${H.shapes} shapes</div>`; }
+
+  /* ---------------- every variant, as a picture under the same light ---------------- */
+  const thumbs=[];
+  function sheet(){ const el=$('sheet'), groups=[...new Set(KINDS.map(K=>K.group))];
+    el.innerHTML=groups.map(gr=>`<h3>${gr}</h3>`+KINDS.filter(K=>K.group===gr).map(K=>`<div class="k"><b>${K.name}<small>${K.variants.length}</small></b><div class="grid">${K.variants.map(v=>`<button class="t" data-k="${K.id}" data-v="${v.id}" title="${v.name}"><canvas width="240" height="180"></canvas><span>${v.name}</span></button>`).join('')}</div></div>`).join('')).join('');
+    el.querySelectorAll('.t').forEach(b=>thumbs.push(b));
+    el.addEventListener('click', e=>{ const b=e.target.closest('.t'); if(!b) return; go('prop', b.dataset.k, b.dataset.v); }); }
+  async function drawThumbs(){ const keepV=state.v; $('busy').textContent='Drawing the sheet...';
+    for(let i=0;i<thumbs.length;i++){ const b=thumbs[i]; clear(); const g=place(b.dataset.k, b.dataset.v, 0, 0); g.position.z=mm(Math.max(-150, -330+g.userData.prop.mm.d/2+60)); prepared(); frame(holder, { el:0.42, az:-0.35, pad:1.2 });
+      r.render(scene, cam); const c=b.querySelector('canvas'), x=c.getContext('2d'), W=r.domElement.width, H=r.domElement.height, a=c.width/c.height, sw=Math.min(W, H*a), sh=sw/a; x.drawImage(r.domElement, (W-sw)/2, (H-sh)/2, sw, sh, 0, 0, c.width, c.height);
+      $('busy').textContent=`Drawing the sheet: ${i+1} of ${thumbs.length}`; await new Promise(res=>setTimeout(res, 0)); }
+    $('busy').textContent=''; state.v=keepV; show(); }
+
+  /* ---------------- what is shown ---------------- */
+  const state={ v:Q.get('view')||'kind', k:Q.get('kind')||KINDS[0].id, variant:Q.get('variant')||null };
+  function show(){ document.querySelectorAll('#view button').forEach(b=>b.classList.toggle('on', b.dataset.v===state.v)); thumbs.forEach(b=>b.classList.toggle('on', b.dataset.k===state.k && (state.v!=='prop' || b.dataset.v===(state.variant||KINDS.find(K=>K.id===state.k).variants[0].id))));
+    if(state.v==='counter') showCounter(); else if(state.v==='prop') showProp(state.k, state.variant); else showKind(state.k); }
+  function go(v, k, variant){ state.v=v; if(k) state.k=k; state.variant=variant||null; const q=new URLSearchParams(location.search); q.set('view', v); q.set('kind', state.k); if(variant) q.set('variant', variant); else q.delete('variant'); history.replaceState(null, '', '?'+q); show(); }
+  document.getElementById('view').addEventListener('click', e=>{ const b=e.target.closest('button'); if(b) go(b.dataset.v, state.k, b.dataset.v==='prop' ? state.variant : null); });
+  document.getElementById('light').addEventListener('click', e=>{ const b=e.target.closest('button'); if(!b) return; light(b.dataset.l); render(); });
+  $('indoor').addEventListener('change', e=>{ SCLight.indoor(e.target.checked); render(); });
+  function glassUi(){ document.querySelectorAll('#glass button').forEach(b=>b.classList.toggle('on', b.dataset.g===P.glass())); }
+  document.getElementById('glass').addEventListener('click', e=>{ const b=e.target.closest('button'); if(!b) return; P.glass(b.dataset.g); glassUi(); show(); });
+  if(Q.get('glass')) P.glass(Q.get('glass')); glassUi();
+  window.addEventListener('resize', ()=>{ size(); render(); });
+  // how fast it draws, the view held still: frames a second over two seconds
+  async function fps(){ const t0=performance.now(); let n=0; await new Promise(res=>{ const f=()=>{ r.render(scene, cam); n++; if(performance.now()-t0<2000) requestAnimationFrame(f); else res(); }; requestAnimationFrame(f); });
+    const v=n/((performance.now()-t0)/1000); $('fps').textContent=`${Math.round(v)} frames a second`; return v; }
+  size(); if(!Q.get('shot')) sheet(); show();
+  // for a headless camera (the release gate's Chrome): ready once the first view is drawn and the sheet made
+  window.PROPS={ go, light, fps, ready:(async()=>{ await new Promise(res=>setTimeout(res, 50)); r.render(scene, cam); if(!Q.get('shot') && Q.get('sheet')!=='0') await drawThumbs(); r.render(scene, cam); return true; })(), shot:()=>{ r.render(scene, cam); return r.domElement.toDataURL('image/png'); }, cam, ctl, render };
+})();
+</script>
+</body>
+</html>

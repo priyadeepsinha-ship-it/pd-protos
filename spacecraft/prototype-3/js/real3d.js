@@ -569,24 +569,43 @@
     const len=Math.abs(pillowFront-footE)-0.05; if(len<2) return;
     const hang=Math.min(0.9, Math.max(0.35, top-(M.min.y)+0.15)), th=0.16;              // over the sides, to about the mattress's foot
     const ca=alongX ? (M.min.z+M.max.z)/2 : (M.min.x+M.max.x)/2;
-    const nu=60, nv=70, U=2*(hw+hang), V=len+hang, gg=new THREE.PlaneGeometry(1, 1, nu, nv), P=gg.attributes.position;
-    const q=0.75, fold=(a, k)=>0.035*Math.sin(a*7.3+k)+0.02*Math.sin(a*13.1+2*k);
-    for(let i=0;i<P.count;i++){ const u=(P.getX(i)+0.5)*U-(hw+hang), v=(P.getY(i)+0.5)*V-hang;   // u across, v from the foot's edge (v<0: over the foot)
-      const du=Math.max(0, Math.abs(u)-hw), dv=Math.max(0, -v), d=Math.max(du, dv), onTop=d===0;
-      const quilt=onTop ? 0.06*(1+Math.cos(2*Math.PI*u/q))*(1+Math.cos(2*Math.PI*v/q))/4+0.03 : 0;
+    // a point of the cloth: u across, v from the foot's edge (v<0: over the foot). Past the mattress's edge (d) it rolls
+    // over a soft edge and falls, its folds deepening as it falls; round the foot's corners it falls as a cone, not as a
+    // mitred box; what is left past its hem lies out a little. off: a layer over it (the throw), that much higher and out
+    // (PD, 11 Dec 2026: the blankets "running flat on top of the bed instead of just laying down and forming that natural
+    // texturized flow")
+    const q=0.75, r0=0.12, fold=(a, k)=>0.045*Math.sin(a*3.7+k)+0.02*Math.sin(a*8.3+2*k);   // a few broad folds, not a frill
+    const cloth=(u, v, off, hem, ph)=>{ const du=Math.max(0, Math.abs(u)-hw), dv=Math.max(0, -v), d=Math.hypot(du, dv), r=r0+off;
+      const quilt=d===0 ? 0.06*(1+Math.cos(2*Math.PI*u/q))*(1+Math.cos(2*Math.PI*v/q))/4+0.03 : 0.03*Math.max(0, 1-d/0.15);
       const turn=v>len-0.9 ? 0.03 : 0;                                                       // the turned-down band, a little higher
-      let a=Math.sign(u)*Math.min(Math.abs(u), hw), b=Math.max(v, 0), y=top+th*0.5+quilt+turn-d*0.98;
-      if(du>0) a+=Math.sign(u)*(0.04*du+fold(v, u>0 ? 1 : 2)*du);
-      if(dv>0) b-=0.04*dv+fold(u, 3)*dv;
-      const along=footE+headSign*b, across=ca+a;
-      P.setXYZ(i, alongX ? along : across, y, alongX ? across : along); }
+      let out, drop; const R2=r*Math.PI/2; if(d<=R2){ out=r*Math.sin(d/r); drop=r*(1-Math.cos(d/r)); } else { out=r+0.05*(d-R2); drop=r+(d-R2)*0.98; }
+      if(drop>hem){ out+=(drop-hem)*0.85; drop=hem+(drop-hem)*0.15; }
+      const fd=d>0 ? Math.min(1, drop/0.35) : 0;                                            // folds: none on top, deepening as it falls
+      out+=fd*(du>=dv ? fold(v, ph) : fold(u, ph+2))*1.3; drop+=fd*0.012*Math.sin((du>=dv ? v : u)*4.3+ph);   // and the hem a little uneven
+      const nx=d>0 ? du/d : 0, nz=d>0 ? dv/d : 0;
+      const a=Math.sign(u)*(Math.min(Math.abs(u), hw)+out*nx), b=Math.max(v, 0)-out*nz, y=top+th*0.5+quilt+turn+off*(d===0 ? 1 : 0.4)-drop;
+      return [footE+headSign*b, y, ca+a]; };
+    const put=(P, i, [along, y, across])=>P.setXYZ(i, alongX ? along : across, y, alongX ? across : along);
+    const nu=60, nv=70, U=2*(hw+hang), V=len+hang, gg=new THREE.PlaneGeometry(1, 1, nu, nv), P=gg.attributes.position;
+    for(let i=0;i<P.count;i++) put(P, i, cloth((P.getX(i)+0.5)*U-(hw+hang), (P.getY(i)+0.5)*V-hang, 0, hang, 1));
     gg.computeVertexNormals();
     const geo=plainGeo(gg);
     const base=new THREE.Color('#e7ddcf'), tintC=hex ? new THREE.Color(hex) : base, c=base.clone().lerp(tintC, 0.28).convertSRGBToLinear();
     const m=mat({ color:c, roughness:0.92, side:THREE.DoubleSide }, 0.4); m.userData.dressed=true;
     const mesh=new THREE.Mesh(geo, m); own(geo); mesh.castShadow=true; mesh.receiveShadow=true; mesh.userData.styling='comforter'; g.add(mesh);
-    // the throw lies on it
-    const gs=g.getWorldScale(new THREE.Vector3()); throws.forEach(o=>{ const ps=o.parent ? o.parent.getWorldScale(new THREE.Vector3()) : gs; o.position.y+=(th+0.04)*gs.y/(ps.y||1); });
+    // the throw: a runner across the bed where the model has its own flat one, laid over the comforter and falling over both
+    // sides in soft folds (the model's own, a stiff slab, goes)
+    // One cloth per bed, by the look (docs/31_wall_treatments.md, part 3, 35 beds): a runner in the warm and Indian looks,
+    // about 500 mm wide, its near edge 300 mm from the foot, 300 to 400 mm over each side; a throw folded across the foot
+    // in the calm looks (japandi, minimal, modern), 600 mm deep from the foot's edge, softer and a little thicker
+    const look=(window.SCStyle3D && SCStyle3D.current && SCStyle3D.current()) || '', calm=/japandi|minimal|modern/.test(look), MM=1/304.8;
+    throws.forEach((o, k)=>{ if(k>0){ o.visible=false; return; }
+      const dep=calm ? 600*MM : 500*MM, vc=calm ? dep/2+0.05 : 300*MM+dep/2, hr=Math.min(calm ? 300*MM : 380*MM, hang);
+      const rg=new THREE.PlaneGeometry(1, 1, 50, 18), R=rg.attributes.position, RU=2*(hw+hr);
+      for(let i=0;i<R.count;i++) put(R, i, cloth((R.getX(i)+0.5)*RU-(hw+hr), vc+R.getY(i)*dep, calm ? 0.06 : 0.035, hr, 4+k));
+      rg.computeVertexNormals(); const rgeo=plainGeo(rg);
+      const rm=o.material.clone(); rm.side=THREE.DoubleSide; rm.userData=Object.assign({}, o.material.userData, { dressed:true });
+      const rmesh=new THREE.Mesh(rgeo, own(rm)); own(rgeo); rmesh.castShadow=true; rmesh.receiveShadow=true; g.add(rmesh); o.visible=false; });
   }
   let _cornice=null, _down=null, _bezel=null;
   function cornice(){ return _cornice || (_cornice=mat({ color:0xefeae2, roughness:0.9 }, 0.5)); }

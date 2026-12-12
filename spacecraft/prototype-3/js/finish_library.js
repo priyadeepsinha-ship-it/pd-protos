@@ -135,6 +135,7 @@
     if(!el){ el=document.createElement('div'); el.className='fl-panel'; document.body.appendChild(el); }
     if(opts.target) target=opts.target;
     if(opts.finish){ const f=byCode[opts.finish]; if(f){ pick=f.code; fam=f.finish; } }
+    if(opts.fam && !(opts.finish && byCode[opts.finish] && byCode[opts.finish].finish===opts.fam)) fam=opts.fam;   // a front type's finish (js/front_picker.js)
     el.style.display='flex'; render();
   }
   function close(){ brush=false; if(el) el.style.display='none'; }

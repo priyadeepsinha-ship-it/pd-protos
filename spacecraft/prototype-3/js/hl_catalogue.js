@@ -798,6 +798,14 @@
     // along every such run (PD, 11 Nov 2026: "There also seems to be a gap in the loft above")
     else if(def.toWidth && L && def.sizes && def.sizes.shape && def.sizes.shape.x) reshape(obj, def, { x:mm(L), y:def.sizes.shape.y ? mm(H) : null });
     else if(def.d2==='hlfill' || (def.toWidth && L)) obj.scale.x *= L/def.wFt;   // a filler stretched to its gap; a loft to its unit
+    // a model far shallower than the unit is sold (SKU Creator V2's wardrobe loft LF-S-2S is drawn 143 mm deep, sold 603
+    // mm; over the kitchen's tall units it sat 460 mm back from their faces: PD, 11 Dec 2026, "The loft over the tall unit
+    // is also off"): its box made to the depth, back from its front 60 mm, which stay as drawn (the shutters, their handles)
+    if(D && !(def.sizes && def.sizes.shape && def.sizes.shape.z)){ obj.updateMatrixWorld(true); const bb=new THREE.Box3().setFromObject(obj), dep=bb.max.z-bb.min.z;
+      if(isFinite(dep) && dep>0 && dep<D*0.6){ const inv=new THREE.Matrix4().copy(obj.matrixWorld).invert(), keep=0.06, zf0=new THREE.Vector3(0, 0, bb.max.z).applyMatrix4(inv).z, zb0=new THREE.Vector3(0, 0, bb.min.z).applyMatrix4(inv).z, zf=zf0-keep, k=(D/3.28084-keep)/((zf0-zb0)-keep);
+        if(k>1) obj.traverse(o=>{ if(!o.isMesh || !o.geometry || !o.geometry.attributes.position) return; const M=new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld), Mi=new THREE.Matrix4().copy(M).invert(), g=o.geometry.clone(), P=g.attributes.position, v=new THREE.Vector3();
+          for(let i=0;i<P.count;i++){ v.fromBufferAttribute(P, i).applyMatrix4(M); if(v.z<zf) v.z=zf-(zf-v.z)*k; v.applyMatrix4(Mi); P.setXYZ(i, v.x, v.y, v.z); }
+          P.needsUpdate=true; g.computeBoundingBox(); g.computeBoundingSphere(); o.geometry=g; }); } }
     // a loft's frame and shutters stop the Loft CID's 100 mm under the top it is made to, where its top filler starts
     // (js/hl_catalogue.js HL_CLOSURE); SKU Creator V2's loft models are a box the whole stated height, so a kitchen's
     // push-to-open lofts ran 100 mm into their top filler (PD, 6 Dec 2026; the gate's 3D joinery check, design case 18)
@@ -1000,19 +1008,28 @@
     const m=new THREE.MeshStandardMaterial({ color:L.col, transparent:true, opacity:L.op, roughness:L.rough, metalness:0.1, depthWrite:false, name:'glass|'+code });
     if(L.fluted){ const t=flutedTex().clone(); t.needsUpdate=true; t.repeat.set(3, 1); m.map=t; }
     m.envMapIntensity=1; return (_glassMat[code]=m); }
+  // a kitchen style's glass unit (js/kitchen_build.js, 11 Dec 2026) carries its frame's metal (attr frame: champagne, bronze,
+  // silver, gold, black; PD, 11 Dec 2026: no black unless picked) and its glass is drawn by the glass library (js/glass3d.js),
+  // real glass that tints, blurs or breaks into ribs what is behind it; a unit with no frame named keeps the black frame
+  const _frameMat={};
+  const frameMatOf=k=>window.SCGlass3D && SCGlass3D.metal ? SCGlass3D.metal(k) : (_frameMat[k] || (_frameMat[k]=new THREE.MeshStandardMaterial({ color:({ champagne:0xc6ae86, bronze:0x6c4d37, silver:0xc4c8cb, gold:0xd1a85c })[k] || 0x17181a, metalness:0.85, roughness:0.3, name:'#metal|'+k+' anodised|1|' })));
+  function libGlass(code, o){ if(!window.SCGlass3D || !SCGlass3D.fromFinish || !SCGlass3D.material) return null; const g=SCGlass3D.fromFinish(code); if(!g) return null;
+    const b=new THREE.Box3().setFromObject(o), sz=b.getSize(new THREE.Vector3()), w=Math.max(sz.x, sz.z);
+    try{ return SCGlass3D.material(g.kind, g.shade, { far:true, w, lit:true }); }catch(e){ return null; } }
   function glassLook(obj, def, rec){
     const node=rec && rec.node, code=(node && node.getAttr && node.getAttr('glass')) || null, alu=/AGS/.test(def.hl.code||'') || /alumin/i.test(def.hl.name||def.n||'');
-    const gm=code ? glassMatOf(code) : null;
+    const frame=(node && node.getAttr && node.getAttr('frame')) || null, fm=frame ? frameMatOf(frame) : _blackAlu;
+    const gm0=code ? glassMatOf(code) : null;
     obj.traverse(o=>{ if(!o.isMesh || !o.material) return; const m=o.material;
-      if(m.transparent || /glass/i.test(m.name||'')){ if(gm){
+      if(m.transparent || /glass/i.test(m.name||'')){ const gm=(frame && code && libGlass(code, o)) || gm0; if(gm){
           // a pane drawn with no texture coordinates (SKU Creator's models) takes flat ones across its face, else a fluted
           // texture draws nothing and the pane is not there
-          if(gm.map && o.geometry && !o.geometry.attributes.uv && o.geometry.attributes.position){ const g=o.geometry=o.geometry.clone(), P=g.attributes.position; g.computeBoundingBox();
+          if((gm.map || gm.normalMap) && o.geometry && !o.geometry.attributes.uv && o.geometry.attributes.position){ const g=o.geometry=o.geometry.clone(), P=g.attributes.position; g.computeBoundingBox();
             const b=g.boundingBox, sz=b.getSize(new THREE.Vector3()), ax=['x','y','z'].sort((p,q)=>sz[q]-sz[p]), u=ax.includes('x') && sz.x>=sz.z*0.5 ? 'x' : 'z', v='y', uv=new Float32Array(P.count*2);
             for(let i=0;i<P.count;i++){ uv[2*i]=(P['get'+u.toUpperCase()](i)-b.min[u])/(sz[u]||1); uv[2*i+1]=(P.getY(i)-b.min.y)/(sz.y||1); }
             g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); }
           o.material=gm; o.castShadow=false; } return; }
-      if(alu && m.metalness>0.5) o.material=_blackAlu; });
+      if(alu && m.metalness>0.5) o.material=fm; });
   }
 
   // a kitchen base filler stands on the plinth, as the units beside it do: their models carry an aluminium skirting 100 mm

@@ -112,6 +112,12 @@
     ['kitchen.glass-pair', 'kitchen', 'must', 'Two glass wall units', ()=>'Two of a kitchen\'s wall units are in aluminium-framed glass, as a pair, in every home: either side of the chimney, else at the two ends of a wall, else the corners at both ends of the hob\'s wall.', 'PD, 14 Nov 2026: "Just to break the monotony, we should definitely have a couple of wall cabinets above, as with aluminium and glass shutters"; 15 Nov 2026: "the glass pane can go up to a must for any home"', 'PD, 14 and 15 Nov 2026', 'engine', /in glass with aluminium frames/i, /AGS/],
     ['join.open-ends', 'construction', 'must', 'A side panel at every open end', ()=>'Where a run ends at open floor, a doorway or the open edge between two parts of one room, its end has a side panel, drawn, cut and priced alike; a kitchen run\'s plinth turns back to the wall there.', 'PD, 14 Nov 2026: "the loft has the side panel, but the main wardrobe doesn\'t", "the kitchen base units\' sides don\'t have fillers at the bottom"', 'PD, 14 Nov 2026', 'engine', null, null],
     ['join.flush', 'construction', 'must', 'Nothing stands proud of the fronts', ()=>'Fillers and panels stand in the plane of the fronts beside them, a blind corner\'s filler too.', 'PD, 14 Nov 2026: "the middle fillers ... are actually protruding out instead of aligning with the base units"', 'PD, 14 Nov 2026', 'engine', null, /filler/i],
+    // ---- does the home look like one home (PD, 11 Dec 2026: docs/32_anybody.html; checked in js/looks_right.js). Every one a
+    //      good-to-have until PD reviews the set ("Let's start with all rules as good-to-haves")
+    ['look.no-black', 'look', 'good', 'No black unless asked for', ()=>'No front, wardrobe, kitchen or storage, is black unless the family asked for black.', 'black makes a space smaller (PD, 11 Dec 2026)', 'PD, 11 Dec 2026', 'agent', null, null],
+    ['look.no-white', 'look', 'good', 'No white unless asked for', ()=>'No front is white unless the family asked for white.', 'no brief or SpaceCraft design carries white (PD, 15 Oct 2026); a visitor may choose it', 'PD, 15 Oct 2026', 'agent', null, null],
+    ['look.one-wood', 'look', 'good', 'One wood to a room', ()=>'A room\'s built-in fronts use one wood at most, paired with plain colours; two woods side by side fight.', 'a wardrobe in oak under lofts in wenge reads as two pieces bought apart', 'PD, 11 Dec 2026 (proposed)', 'agent', null, null],
+    ['money.room-share', 'money', 'good', 'Each room near its share', ()=>'The kitchen, the bedrooms and the living room each come to about the share of the budget homes like this one gave it: at least half of it, at most its cap (engine/room_budget.js).', 'a living room at 6% of the budget where homes like it give 15% looks bare next to the rest', 'PD, 6 and 11 Dec 2026', 'agent', null, null],
   ];
 
   /* ---------------- the Vastu lens: general practice, checked on the plan ---------------- */
@@ -428,8 +434,8 @@
       const box=g=>!!(window.HL_KITCHEN_LOFT_BOX && HL_KITCHEN_LOFT_BOX(g)), gola=us.some(g=>/^gola/.test(role(g)) && (d(g).hl||{}).group==='Base');
       const frames=us.filter(g=>d(g).toWidth && !d(g).closureOf && /^loft/.test(role(g)) && !/^loft(Side|Base|TopFiller)/.test(role(g)));
       const shut=us.filter(g=>/^loft(Side|TopFiller)/.test(role(g)));
-      // a loft box's grip: a plain one-door or two-door wall box, the G-profile one in a Gola kitchen (its groove along the bottom)
-      const grip=us.filter(g=>box(g) && !(gola ? /^golaWall(Small)?$/ : /^kWall(Small)?$/).test(role(g)));
+      // a loft box's grip: a plain one-door or two-door wall box or the plain L corner box, the G-profile one in a Gola kitchen (its groove along the bottom)
+      const grip=us.filter(g=>box(g) && !(gola ? /^golaWall(Small|Corner)?$/ : /^kWall(Small|Corner)?$/).test(role(g)));   // (the plain L corner box too: a loft over an L corner wall unit is its L, PD 11 Dec 2026)
       if(frames.length) issue('kitchen.loft-box', lab(k), `${lab(k)} has ${frames.length} frame loft${frames.length>1?'s':''} (shutters short of the top, a top filler and side panels), not the wall unit's box.`, 'Open the kitchen: its lofts are laid again as the wall units\' boxes.', { ids:frames.map(idOf) });
       if(shut.length) issue('kitchen.loft-box', lab(k), `${lab(k)} has ${shut.length} loft side panel${shut.length>1?'s':''} or top filler${shut.length>1?'s':''}; a box loft closes itself.`, 'Take them out; the loft boxes run to the ceiling with their own sides.', { ids:shut.map(idOf) });
       if(grip.length) issue('kitchen.loft-box', lab(k), `${grip.length} loft${grip.length>1?'s':''} in ${lab(k)} ${grip.length>1?'are':'is'} not gripped from below (${[...new Set(grip.map(g=>(d(g).hl||{}).code))].join(', ')}): ${gola ? 'a Gola kitchen\'s loft takes the groove along the bottom or a push latch' : 'a loft takes a plain door with its handle at the bottom'}.`, 'Replace it with the plain wall box of its doors.', { ids:grip.map(idOf) }); });
@@ -452,6 +458,8 @@
       const kindOfId=id=>{ const m=meta(id), t=String((m.hl||{}).category||m.c||'')+' '+id; return /bedside|nightstand/i.test(t) ? t : /\bbeds?\b|_bed|bed_/i.test(t) ? 'bed' : /sofa|sectional/i.test(t) ? 'sofa' : /dining/i.test(t) ? 'dining' : id; };
       (sg.wants||[]).forEach(id=>{ if(!layer.find('.sku').some(n=>n.getAttr('skuId')===id || kindOfId(n.getAttr('skuId'))===kindOfId(id))) issue('brief.covered', 'the brief', `The brief asks for ${(SKUS_()[id]||{}).name||id}; it is not in the design.`, 'Add it, or agree to leave it out.'); });
     }
+    // does it look like one home (js/looks_right.js; good-to-haves, PD 11 Dec 2026)
+    if(window.SCLooksRight) try{ SCLooksRight.check(issue); }catch(e){}
     // within the budget
     // within the budget, or over it by at most min(₹50,000, 5%) (PD, 15 Oct 2026)
     try{ const qt=mods.length ? quoteTotals() : null, b=(typeof currentParams!=='undefined' && currentParams) ? currentParams.budgetPeak : 0, allow=b && window.SCBudgetFit ? SCBudgetFit.allowance(b) : 0;

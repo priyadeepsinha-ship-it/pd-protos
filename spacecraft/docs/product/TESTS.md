@@ -2,7 +2,7 @@
 
 # SpaceCraft: tests
 
-104 named tests in 14 files. Every one runs without Claude and without the network unless its file says otherwise; agent evals are in [EVALS.md](EVALS.md). How the whole of Protos is tested: [docs/products/TESTING.md](../../../docs/products/TESTING.md).
+107 named tests in 14 files. Every one runs without Claude and without the network unless its file says otherwise; agent evals are in [EVALS.md](EVALS.md). How the whole of Protos is tested: [docs/products/TESTING.md](../../../docs/products/TESTING.md).
 
 ## How they run
 
@@ -178,6 +178,9 @@ SpaceCraft v4 for visitors. No key, no network: the societies are a copy in a te
 35. the check finds a room no one can walk to: a bedroom whose door the trace missed
 36. the society file is only rewritten through the store: the copy here, never the real one
 37. a home takes its city's trend: the market by city, the national trend outside them, drawable shades only, never white, wardrobes never the kitchen's
+38. a room made real: 5 views a visitor, one a room; the queue; each view only to whoever asked; arrows at the doors; the 6th refused kindly
+39. a room made real: a render that fails or is cut short gives its credit back; Engine B on the mock image model, and a picture Claude refuses is not used
+40. the doors' arrows: an opening between the parts of one living space; never through a window
 
 ## `prototype-4/external/test/scene.test.mjs`
 

@@ -107,9 +107,17 @@
   // SKU Creator's one register sends these (HL_CATALOGUE.rules.kitchen, core rules/spacecraft.ts): the run is laid with
   // what it is sent. The copy here stands in only for a catalogue from before release 48; change a rule in SKU Creator.
   const SENT_K = ((window.HL_CATALOGUE || {}).rules || {}).kitchen;
+  // a compact kitchen (PD, 12 Dec 2026, his 9 x 9 ft kitchen: "This is a small kitchen and doesn't need a tall unit ...
+  // Small homes don't have so much space to leave"): under underSqft no tall unit, the fridge alone at the run end nearest
+  // the door on the way to the sink, and tighter landings and run-end gaps. SKU Creator's rules hold it (KITCHEN_RULES.compact);
+  // this copy stands in until a release sends it
+  const COMPACT_K = { underSqft:100, entryFt:2.5, endGapFt:2.25, runMinMm:450, hobFromEndMm:300 };
+  // tall units only in a kitchen of this budget and these walls (PD, 12 Dec 2026: "have tall units in kitchens which are
+  // individually over, let's say, 6 lakh in budget, but also sizing the kitchen is more than perimeter"); 40 ft is Claude's first pick
+  const TALL_FROM = { kitchenRs:600000, perimeterFt:40 };
   const sentKitchen = r => { const x = JSON.parse(JSON.stringify(r));   // plain data: a brief pattern comes as its text
     (x.fridges || []).forEach(f => { if(typeof f.brief === 'string') f.brief = new RegExp(f.brief); }); return x; };
-  window.KITCHEN_RULES = SENT_K ? sentKitchen(SENT_K) : {
+  window.KITCHEN_RULES = SENT_K ? Object.assign({ compact:COMPACT_K, tallFrom:TALL_FROM }, sentKitchen(SENT_K)) : {
     aisleFt: 3,            // clear floor between base runs that face each other
     entryFt: 3,            // clear floor in front of every door and opening into the kitchen (the landing) ...
     entrySideFt: 0,        // ... reaching this far either side of it
@@ -130,6 +138,8 @@
       { role:'fridge1D' },
     ],
     fridgeSmallSqft: 60,   // a kitchen under this takes the single-door fridge
+    compact: COMPACT_K,    // a compact kitchen: tighter landings and run-end gaps (above)
+    tallFrom: TALL_FROM,   // tall units only from this kitchen budget and perimeter (above)
     fridgeBayExtraMm: 50,  // the bay: the fridge's width plus this (about 25 mm either side)
     fillerMinMm: 25,       // gaps under this are fitting tolerance
     fillerMaxMm: 150,      // a gap up to this is closed with a filler panel; a bigger one is left and noted
@@ -141,20 +151,64 @@
   };
   const Hs = s => s==='T'||s==='B';
   const toMm = p => p/MMPX, toPx = v => v*MMPX, mmw = id => Math.round(MODULES[id].wFt*304.8);
+  // standard sizes for the dearer units (PD, 11 Dec 2026: "We have to make our kitchens most cost-effective for our
+  // customers, which means that we go with standard sizes for the more expensive units ... the pullouts, the tandem drawers,
+  // and some of those more expensive accessories"): a unit with drawers, a pull-out or baskets is made only at its standard
+  // widths, and a shutter unit takes up what a run leaves (SKU Creator V2's KITCHEN_RULES.sizes: varies ['shutter']).
+  // The widths: a V3 unit's own (data/v3_catalogue.js units[].std, from V3's rulebook kitchen-base.mjs widthsFor); the
+  // numbers below stand in for them until that file carries them, and for a V2 unit (V3's: the drawer layouts' usual
+  // sizes, 90% of their pieces sold; pull-outs and baskets V3 makes only at these)
+  const STD_STANDIN={ drawer:[450, 500, 600, 700, 800, 900], pullout:[150, 200, 300], basket:[450, 600] };
+  // { fixed, std:[mm] } for a module: fixed, it stays at one of std (inside its own range); else it varies
+  window.SC_SIZE_RULE=function(id){
+    const d=MODULES[id]; if(!d || !d.hl) return { fixed:false };
+    const r=window.HL_SIZES && HL_SIZES(d, 'w'), inR=l=>r ? l.filter(w=>w>=r.min-0.5 && w<=r.max+0.5) : l;
+    const out=l=>{ const x=inR(l); return { fixed:true, std:x.length ? x : [Math.round(mmw(id))] }; };
+    const V=window.V3_CATALOGUE, U=d.v3 && V && V.units && V.units[d.v3.u];
+    if(U){
+      if(U.std) return U.std.pricey ? out(U.std.list) : { fixed:false };
+      const L=String(U.layout||'');
+      if(/^\[O\/D\]/.test(L)) return out(STD_STANDIN.basket);
+      if(/P/.test(L.replace(/[^A-Z]/g, '')) && !/D/.test(L)) return out(STD_STANDIN.pullout);
+      if(/D/.test(L.replace(/[^A-Z]/g, ''))) return out(STD_STANDIN.drawer);
+      return { fixed:false };
+    }
+    const role=d.hl.role||'';
+    if(/Pullout$/.test(role)) return out(STD_STANDIN.pullout);
+    if(/Drawer|Hob|Trolley/.test(role)) return out(STD_STANDIN.drawer);
+    return { fixed:false };
+  };
+  const stdOf=id=>{ const r=window.SC_SIZE_RULE(id); return r && r.fixed ? r.std : null; };
   // made to measure: widths (px) for units ids, changed by delta px between them (wider when delta > 0), each inside its
-  // SKU's range and on its steps, in equal shares; { ws, left } (left: what none could take)
+  // SKU's range and on its steps; the shutter units first, in equal shares; then, for what they can't take, a drawer unit to
+  // the next of its standard widths and the shutter units again. A pull-out and the hob's unit keep their widths. { ws, left }
+  // (left: what none could take)
   function stretch(ids, ws, delta){
     ws=ws.slice(); let left=delta;
-    for(let round=0; round<6 && Math.abs(left)>=toPx(1); round++){
+    const std=ids.map(stdOf), keep=id=>/[pP]ullout$|^(kHob|golaHob)$/.test(((MODULES[id]||{}).hl||{}).role||'');
+    // a drawer unit at an odd width (as laid) to its nearest standard one first, the difference into what is left
+    ids.forEach((id, i)=>{ if(!std[i] || keep(id)) return; const now=Math.round(toMm(ws[i])); if(std[i].includes(now)) return;
+      const w=std[i].slice().sort((a, b)=>Math.abs(a-now)-Math.abs(b-now))[0]; left+=toPx(now-w); ws[i]=toPx(w); });
+    const shutters=()=>{ for(let round=0; round<6 && Math.abs(left)>=toPx(1); round++){
       // a pull-out keeps its width (PD, 22 Nov 2026, Avalon Park G1: the 200 mm oil pull-out was made 400 mm wide and read
       // as an empty slot under the counter): the units beside it take up the difference
-      const can=ids.map((id, i)=>{ if(/[pP]ullout$|^(kHob|golaHob)$/.test(((MODULES[id]||{}).hl||{}).role||'')) return 0; const r=window.HL_SIZES && HL_SIZES(MODULES[id], 'w'); if(!r) return 0; const now=toMm(ws[i]); return left>0 ? Math.max(0, r.max-now) : Math.max(0, now-r.min); });
+      const can=ids.map((id, i)=>{ if(keep(id) || std[i]) return 0; const r=window.HL_SIZES && HL_SIZES(MODULES[id], 'w'); if(!r) return 0; const now=toMm(ws[i]); return left>0 ? Math.max(0, r.max-now) : Math.max(0, now-r.min); });
       const n=can.filter(c=>c>=1).length; if(!n) break;
       const share=Math.abs(toMm(left))/n; let moved=false;
       ids.forEach((id, i)=>{ if(can[i]<1 || Math.abs(left)<toPx(1)) return; const now=toMm(ws[i]), step=Math.min(share, can[i], Math.abs(toMm(left)));
         const w=HL_SNAP_W(MODULES[id], now+(left>0 ? step : -step), left>0 ? 'down' : 'up'); if(w==null) return;
         const d=toPx(w)-ws[i]; if(!d || Math.sign(d)!==Math.sign(left)) return; ws[i]=toPx(w); left-=d; moved=true; });
       if(!moved) break;
+    } };
+    shutters();
+    // what the shutter units couldn't take: a drawer unit to another of its standard widths, the one that leaves least (it
+    // may pass the mark by what the shutter units can give back), then the shutter units again
+    for(let k=0; k<4 && Math.abs(left)>=toPx(1); k++){
+      let best=null;
+      ids.forEach((id, i)=>{ if(!std[i] || keep(id)) return; const now=Math.round(toMm(ws[i]));
+        std[i].forEach(w=>{ if(w===now) return; const rest=Math.abs(toMm(left)-(w-now)); if(rest<Math.abs(toMm(left))-0.5 && (!best || rest<best.rest)) best={ i, w, rest }; }); });
+      if(!best) break;
+      left-=toPx(best.w)-ws[best.i]; ws[best.i]=toPx(best.w); shutters();
     }
     return { ws, left };
   }
@@ -198,7 +252,7 @@
       // drawer unit; the filler a run's end keeps stays
       if(r>KITCHEN_RULES.fillerMaxMm && MADE_FILL.length){ const keepMm=gp.e==='between' ? 0 : toMm(least), want=r-keepMm;
         const id=MADE_FILL.find(x=>{ const z=window.HL_SIZES && HL_SIZES(MODULES[x], 'w'); return z && want>=z.min && want<=z.max; });
-        const w=id && window.HL_SNAP_W ? HL_SNAP_W(MODULES[id], want, 'down') : null;
+        const sw=id && stdOf(id), w=!id ? null : sw ? (sw.filter(x=>x<=want+0.5).sort((a, b)=>b-a)[0] || null) : window.HL_SNAP_W ? HL_SNAP_W(MODULES[id], want, 'down') : null;   // a drawer unit at a standard width only
         const free=(x, y)=>!sp.items.some(o=>o.a<y-1 && o.b>x+1);   // never over a unit already there
         if(id && w){ const wp=toPx(w), it=L.length || !R.length ? { id, a, b:a+wp, kind:'base' } : { id, a:b-wp, b, kind:'base' };
           if(free(it.a, it.b)){ sp.items.push(it); made.push({ code:MODULES[id].hl.code, from:mmw(id), to:w }); if(L.length || !R.length) a=it.b; else b=it.a; r=toMm(b-a); } } }
@@ -243,8 +297,8 @@
   let openEdgeRuns = false;   // small kitchens (SPACE_RULES.small): the runs go up to an open edge, with no landing kept there
   const openEdgeAt = (room, s, at)=>{ const perp = Hs(s) ? (at===0 ? 'L' : 'R') : (at===0 ? 'T' : 'B');
     return openEdgeRuns && (room.openings||[]).some(o=>o.getAttr('side')===perp && isOpenEdge(room, o)); };
-  function entrySpans(room, side, depthPx){
-    const R={ x:room.x(), y:room.y(), w:room.width(), h:room.height() }, E=KITCHEN_RULES.entryFt*FT, X=KITCHEN_RULES.entrySideFt*FT, out=[];
+  function entrySpans(room, side, depthPx, entryFt){
+    const R={ x:room.x(), y:room.y(), w:room.width(), h:room.height() }, E=(entryFt || KITCHEN_RULES.entryFt)*FT, X=KITCHEN_RULES.entrySideFt*FT, out=[];
     const band = side==='T' ? {x:R.x,y:R.y,w:R.w,h:depthPx} : side==='B' ? {x:R.x,y:R.y+R.h-depthPx,w:R.w,h:depthPx}
                : side==='L' ? {x:R.x,y:R.y,w:depthPx,h:R.h} : {x:R.x+R.w-depthPx,y:R.y,w:depthPx,h:R.h};
     (room.openings||[]).forEach(o=>{ const t=o.getAttr('side'); if(t===side || o.getAttr('openType')!=='door' || (o.getAttr('open') && !o.getAttr('passage'))) return;
@@ -327,10 +381,10 @@
   }
   // the stretches of a wall a run can take: clear of doors and openings (and of windows when `strict`), of door
   // swings and of the floor in front of a doorless way in. Base units go under windows; wall units don't.
-  function freeSpans(room, side, depthPx, strict, min){
+  function freeSpans(room, side, depthPx, strict, min, entryFt){
     const L=sideLen(room, side), m=4;
     const occ=openingSpans(room, side, strict ? null : {ignoreWindows:true})
-      .concat(strict ? [] : swingSpansOnSide(room, side, depthPx), strict ? [] : entrySpans(room, side, depthPx)).map(([a,b])=>[a-m, b+m]);
+      .concat(strict ? [] : swingSpansOnSide(room, side, depthPx), strict ? [] : entrySpans(room, side, depthPx, entryFt)).map(([a,b])=>[a-m, b+m]);
     return subtract(WALL_HALF, L-WALL_HALF, occ, min||0);
   }
   // the units that fill a stretch best: the most of it covered, then the fewest units, then the lowest price.
@@ -343,10 +397,12 @@
   const fillOptions=ids=>{ const out=[];
     ids.forEach(id=>{ const d=MODULES[id]; if(!d) return; const built=Math.round(mmw(id)); out.push({ id, mm:built, p:d.price||0 });
       const z=MADE_FILL.includes(id) && window.HL_SIZES && HL_SIZES(d, 'w'); if(!z || (z.step||1)>25) return;
-      for(let mm=Math.ceil(z.min/25)*25; mm<=z.max; mm+=25) if(mm!==built) out.push({ id, mm, p:(d.price||0)*mm/built }); });
+      const sw=stdOf(id);
+      for(let mm=Math.ceil(z.min/25)*25; mm<=z.max; mm+=25) if(mm!==built && (!sw || sw.includes(mm))) out.push({ id, mm, p:(d.price||0)*mm/built }); });
     const shut=out.filter(o=>MADE_FILL.includes(o.id)), least=shut.length ? Math.min(...shut.map(o=>o.mm)) : Infinity, dr=shut.length ? MADE_FILL.find(x=>!ids.includes(x)) : null;   // (a base run's fill only: never in the wall row)
     const z=dr && MODULES[dr] && window.HL_SIZES && HL_SIZES(MODULES[dr], 'w');
-    if(z && (z.step||1)<=25) for(let mm=Math.ceil(z.min/25)*25; mm<least && mm<=z.max; mm+=25) out.push({ id:dr, mm, p:(MODULES[dr].price||0)*mm/Math.round(mmw(dr))*1.5 });
+    const dsw=dr && stdOf(dr);
+    if(z && (z.step||1)<=25) for(let mm=Math.ceil(z.min/25)*25; mm<least && mm<=z.max; mm+=25) if(!dsw || dsw.includes(mm)) out.push({ id:dr, mm, p:(MODULES[dr].price||0)*mm/Math.round(mmw(dr))*1.5 });
     return out; };
   function fillUnits(lenPx, ids, first, once){
     const G=25, N=Math.max(0, Math.floor((toMm(lenPx)+0.5)/G)), pool=[...new Set(ids.filter(Boolean))], opts=fillOptions(pool);
@@ -379,8 +435,8 @@
 
   // what a planned kitchen comes to in the quote at its leanest, roughly: what the budget fit can bring it to (js/budget_fit.js
   // kitchenShare: its tall units and lofts out, each unit at its lowest grade). Its base and corner units, wall units over
-  // three quarters of its base run and the counter, at the default woodwork discount: woodwork only, as the budget is measured
-  // (PD, 6 Dec 2026: "Measure the budget against woodwork only"; the hob, chimney, sink and design fee are on top of it)
+  // three quarters of its base run and the counter, at the default woodwork discount: woodwork only, as the room shares are
+  // counted (the budget is the whole order since PD's 11 Dec 2026; its shares divide the woodwork's part: js/budget_fit.js woodBudget)
   function planCost(P, kit){
     const cp=(typeof currentParams!=='undefined' && currentParams) || {}, G=window.GRADE_ORDER||['standard'];
     const price=(id, mm)=>{ const d=MODULES[id]; if(!d || typeof unitPrice!=='function') return 0;
@@ -422,6 +478,7 @@
     const baseD=Math.max(...[hob, ...fillIds].map(id=>MODULES[id].depthFt))*FT, cD=MODULES.hlCounter.depthFt*FT, band=Math.max(baseD, cD);
     // the fridges this kitchen may take, best first: what the budget, the floor and the brief call for, then smaller
     const floorSqft=(window.PlanEdit && PlanEdit.insideFt ? PlanEdit.insideFt(K).reduce((a,b)=>a*b) : K.width()*K.height()/(FT*FT));
+    const CK=KR.compact, compactK=!!(CK && floorSqft<CK.underSqft);
     // a fridge the brief names (signals.appliances: 'fridge4D') is the one; no white one unless it is named (PD, 15 Oct
     // 2026: no white; the 650 L French door is white)
     const askedA=(((typeof currentCustomer!=='undefined' && currentCustomer && currentCustomer.signals)||{}).appliances||[]).map(String);
@@ -444,21 +501,26 @@
     // then with none; the plan that seats the sink and the hob best, with the most base run, is laid
     // (maxWalls: a kitchen kept to an L for its share of the budget, below; forced: the walls of a layout chosen for it)
     const choice=window.SCLayouts ? SCLayouts.choice(K) : null, forced=choice && choice.walls ? String(choice.walls).split('') : null;
+    // the tall pieces together: the fridge beside the tall units, one bank at one run end, the counter and the wall units
+    // running unbroken past it (PD, 11 Dec 2026: "make tall pieces together the rule where possible, that is very, very
+    // important. Where not possible, there should always be a second option to keep them separate"). The layout kept
+    // apart is the kitchen's second choice (js/room_layouts.js, tall:'apart')
+    const tallApart=!!(choice && choice.tall==='apart');
     const planK = ([off, fridgeFirst, dropShort, maxWalls]) => {
     const notes=[]; const kNote=t=>notes.push(t);
-    const minUnit=Math.min(...fillIds.map(wpx)), runMin=toPx(KR.runMinMm), cw=corner ? wpx(corner) : 0;
+    const minUnit=Math.min(...fillIds.map(wpx)), runMin=toPx(compactK && CK.runMinMm ? CK.runMinMm : KR.runMinMm), cw=corner ? wpx(corner) : 0;
     const wins=s=>(K.openings||[]).filter(o=>o.getAttr('side')===s && o.getAttr('openType')==='window');
     const hasDoor=s=>(K.openings||[]).some(o=>o.getAttr('side')===s && o.getAttr('openType')==='door');
     const room=sp=>sp.hi-sp.lo;
     // an end of a run: against a side wall, at a door or opening, at a corner unit, at a tall unit
     // (a blind corner: the end of the run that goes through to the wall sits behind the other run's counter; only
     // a base unit goes there, never the hob or the sink)
-    const EDGE={ wall:toPx(KR.hobFromWallMm), door:toPx(KR.hobFromEndMm), corner:0, blind:band+toPx(KR.hobFromWallMm), tall:toPx(KR.hobFromEndMm) };
+    const EDGE={ wall:toPx(KR.hobFromWallMm), door:toPx(compactK && CK.hobFromEndMm ? CK.hobFromEndMm : KR.hobFromEndMm), corner:0, blind:band+toPx(KR.hobFromWallMm), tall:toPx(KR.hobFromEndMm) };
     const DEAD=sp=>[sp.end.lo==='blind' ? band : 0, sp.end.hi==='blind' ? band : 0];
 
     // 1. the stretches a run can take on each wall; a run needs two units, or a corner unit to turn with
     const cand={}; S.forEach(s=>{ const L=sideLen(K,s), e=WALL_HALF+8;
-      cand[s]=freeSpans(K, s, band, false, 0).map(([a,b])=>({ side:s, a, b, lo:a, hi:b, items:[], counter:{ lo:a, hi:b },
+      cand[s]=freeSpans(K, s, band, false, 0, compactK ? CK.entryFt : null).map(([a,b])=>({ side:s, a, b, lo:a, hi:b, items:[], counter:{ lo:a, hi:b },
         end:{ lo: a<=e && !openEdgeAt(K, s, 0) ? 'wall' : 'door', hi: b>=L-e && !openEdgeAt(K, s, 1) ? 'wall' : 'door' } })); });   // at an open edge the run ends in open floor
     const atCorner=(s, at)=>{ const L=sideLen(K,s), e=WALL_HALF+8; return cand[s].find(sp=>at===0 ? sp.a<=e : sp.b>=L-e); };
     const turns=sp=>CORNERS.some(c=>{ const mine = c.host===sp.side ? c.hAt : c.other===sp.side ? c.oAt : -1; if(mine<0) return false;
@@ -477,10 +539,41 @@
       return sp.side==='T' ? {x0:x0+sp.a, x1:x0+sp.b, y0, y1:y0+band} : sp.side==='B' ? {x0:x0+sp.a, x1:x0+sp.b, y0:y0+Hh-band, y1:y0+Hh}
            : sp.side==='L' ? {x0, x1:x0+band, y0:y0+sp.a, y1:y0+sp.b} : {x0:x0+W-band, x1:x0+W, y0:y0+sp.a, y1:y0+sp.b}; };
     const dist=(A,B)=>Math.hypot(Math.max(0, B.x0-A.x1, A.x0-B.x1), Math.max(0, B.y0-A.y1, A.y0-B.y1));
-    const need=KR.endGapFt*FT, step=toPx(25);
+    const need=(compactK ? CK.endGapFt : KR.endGapFt)*FT, step=toPx(25);
+    // in a compact kitchen two run ends with a door or passage in the corner between them keep no gap of their own: the
+    // doorway's landing and swing already keep the way in clear (PD, 12 Dec 2026, his 9 x 9 kitchen: "it's so hard to place
+    // units in the kitchen in the 2D form. In 3D form, we hardly need space"; the fridge stopped 35 cm short of the door
+    // and the east wall stayed bare below the passage)
+    // only a way into the kitchen: a door on through to a room reached by way of the kitchen (a utility, a balcony, a toilet,
+    // a store) keeps its walkway, as sc:walk.min measures it (12 Dec 2026: the reddy brief on open-kitchen-3bhk, the sink
+    // unit shut the way to the utility below 2.5 ft)
+    const ONWARD=['utility','balcony','toilet','stoilet','store','service'];
+    const onward=o=>{ const s=o.getAttr('side'), c=o.getAttr('off'), e=0.5*FT;
+      const p = s==='T' ? { x:K.x()+c, y:K.y()-e } : s==='B' ? { x:K.x()+c, y:K.y()+K.height()+e } : s==='L' ? { x:K.x()-e, y:K.y()+c } : { x:K.x()+K.width()+e, y:K.y()+c };
+      const r=layer.find('.room').find(r=>r!==K && p.x>r.x() && p.x<r.x()+r.width() && p.y>r.y() && p.y<r.y()+r.height());
+      return !!(r && ONWARD.includes(r.getAttr('rtype'))); };
+    // the doorways on the kitchen's walls as { side, c, w, on }: its own, and those a room reached through the kitchen keeps
+    // on the wall it shares with the kitchen (the utility's door is often the utility's: 12 Dec 2026, open-kitchen-3bhk)
+    const doorways=(()=>{ const out=[], tol=0.3*FT, isDoor=o=>o.getAttr('openType')==='door' && !(o.getAttr('open') && !o.getAttr('passage'));
+      (K.openings||[]).forEach(o=>{ if(isDoor(o)) out.push({ side:o.getAttr('side'), c:o.getAttr('off'), w:o.getAttr('wpx'), on:onward(o) }); });
+      layer.find('.room').filter(r=>r!==K && ONWARD.includes(r.getAttr('rtype'))).forEach(r=>(r.openings||[]).forEach(o=>{ if(!isDoor(o)) return;
+        const s=o.getAttr('side'), c=o.getAttr('off'), w=o.getAttr('wpx');
+        const m = s==='R' && Math.abs(r.x()+r.width()-K.x())<tol ? { side:'L', c:r.y()+c-K.y() }
+          : s==='L' && Math.abs(r.x()-K.x()-K.width())<tol ? { side:'R', c:r.y()+c-K.y() }
+          : s==='B' && Math.abs(r.y()+r.height()-K.y())<tol ? { side:'T', c:r.x()+c-K.x() }
+          : s==='T' && Math.abs(r.y()-K.y()-K.height())<tol ? { side:'B', c:r.x()+c-K.x() } : null;
+        if(m && m.c+w/2>0 && m.c-w/2<sideLen(K, m.side)) out.push({ side:m.side, c:m.c, w, on:true }); }));
+      return out; })();
+    const doorIn=(a, b, want)=>{ const L=sideLen(K, a.side), c0=(b.side==='L' || b.side==='T'), lo=c0 ? 0 : a.b, hi=c0 ? a.a : L;
+      return doorways.some(o=>o.side===a.side && o.on===want && o.c+o.w/2>lo && o.c-o.w/2<hi); };
+    const wayIn=(a, b)=>doorIn(a, b, false);
+    const wayBetween=(p, q)=>compactK && (wayIn(p, q) || wayIn(q, p));
+    // a corner with the way on to a room reached through the kitchen keeps the full run-end gap, not the compact one: the
+    // way to the door runs between the two run ends (the reddy brief's utility door, its runs 1.5 ft apart at 2.25)
+    const needFor=(p, q)=>compactK && (doorIn(p, q, true) || doorIn(q, p, true)) ? Math.max(need, KR.endGapFt*FT) : need;
     for(let guard=0; guard<400; guard++){
       let pinch=null;
-      S.forEach(s=>cand[s].forEach(p=>S.forEach(t=>{ if(Hs(s)===Hs(t)) return; cand[t].forEach(q=>{ const d=dist(rectOf(p), rectOf(q)); if(d>0.5 && d<need && !pinch) pinch=[p,q]; }); })));
+      S.forEach(s=>cand[s].forEach(p=>S.forEach(t=>{ if(Hs(s)===Hs(t)) return; cand[t].forEach(q=>{ const d=dist(rectOf(p), rectOf(q)); if(d>0.5 && d<needFor(p, q) && !pinch && !wayBetween(p, q)) pinch=[p,q]; }); })));
       if(!pinch) break;
       // trim the end of each nearer the other; take the cut that costs less run
       const cut=sp=>{ const o=pinch[0]===sp ? pinch[1] : pinch[0], r=rectOf(o), mid = Hs(sp.side) ? (r.x0+r.x1)/2-K.x() : (r.y0+r.y1)/2-K.y();
@@ -495,6 +588,9 @@
     // an L: the two walls that meet with the most run on them (else the longest wall)
     // a U (three walls: the one with least run left out) or a parallel kitchen (the two facing walls with most run), tried
     // where the fullest plan leaves no end for the fridge or the tall units (PD, 23 Nov 2026, below)
+    // a U without a named wall ('-T'): every three of the four is tried, not only the one dropping the least run (PD, 11 Dec
+    // 2026, his 9 x 9 kitchen: the right wall dropped for 33 mm less run than the left, top, bottom and right never tried)
+    else if(typeof maxWalls==='string' && maxWalls[0]==='-' && use.size>3){ const d=maxWalls[1]; if(use.has(d)){ use.delete(d); cand[d]=[]; } }
     else if(maxWalls===3 && use.size>3){ const ws=[...use].sort((a,b)=>total(a)-total(b)); use.delete(ws[0]); cand[ws[0]]=[]; }
     else if(maxWalls==='par' && use.size>2){ const pair=[['T','B'],['L','R']].filter(([p,q])=>use.has(p) && use.has(q)).sort((x,y)=>total(y[0])+total(y[1])-total(x[0])-total(x[1]))[0];
       if(pair) [...use].forEach(s=>{ if(!pair.includes(s)){ use.delete(s); cand[s]=[]; } }); }
@@ -507,6 +603,10 @@
     const R=cand, all=()=>[...use].flatMap(s=>R[s]);
 
     // 2. the corner units first, where two runs meet; the runs continue from them
+    // a corner unit is dead when its other run holds nothing but tall units; in a compact kitchen a run holding the fridge
+    // beside the corner's leg is not: the corner is the small L counter by the fridge (PD, 12 Dec 2026, his 9 x 9 kitchen:
+    // "a little bit more space for the corner counter to actually be a little bit of an L")
+    const deadRun=o=>!o.items.some(i=>i.kind!=='tall' && i.kind!=='corner') && !(compactK && o.fridge);
     const cornersUsed=[], cornerOther=[];                                       // (each corner unit's other run, checked once the runs are filled)
     CORNERS.forEach(c=>{
       const h=atCorner(c.host, c.hAt), o=atCorner(c.other, c.oAt); if(!h || !o || !use.has(c.host) || !use.has(c.other)) return;
@@ -542,7 +642,14 @@
     // the slim pull-out of the kit's own line: a Gola kitchen takes GOLA-T1SPOJC (release 59), the handle one only from
     // a catalogue without it (on the Gola plinth then: the cut list sets its legs)
     const slim=()=>pick(kit.slim) || pick('kTallPullout');
-    const tallIds = RK && RK.withTall<0.5 && !plan.pantry ? []
+    // tall units only where the kitchen's own budget and its walls are big enough (KR.tallFrom; a pantry asked for in the
+    // brief still comes), else where most homes like this one have one (RK.withTall)
+    const TF=KR.tallFrom, kSplit=window.HL_SHARE && HL_SHARE.split && HL_SHARE.split(), kRoom=kSplit && kSplit.home && kSplit.home.rooms && kSplit.home.rooms.kitchen;
+    const kRs=kRoom && kRoom.rs ? kRoom.rs : (plan.budget||0)*((kSplit && kSplit.kitchenTarget) || 0.4);
+    const perimFt=(window.PlanEdit && PlanEdit.insideFt ? PlanEdit.insideFt(K) : [K.width()/FT, K.height()/FT]).reduce((a,b)=>a+b)*2;
+    const tallFits=!TF || (kRs>TF.kitchenRs && perimFt>=TF.perimeterFt);
+    if(TF && !tallFits && !plan.pantry) kNote(`Kitchen: no tall unit: ${perimFt<TF.perimeterFt ? `its walls come to ${Math.round(perimFt)} ft, under ${TF.perimeterFt} ft` : `its budget is ₹${(kRs/100000).toFixed(1)}L, not over ₹${TF.kitchenRs/100000}L`}.`);
+    const tallIds = !tallFits && !plan.pantry ? [] : RK && RK.withTall<0.5 && !plan.pantry ? []
       : [pick(kit.tall), plan.pantry && !plan.gola ? pick('kPantry') : slim()].filter(Boolean);
     const endsNow=()=>all().flatMap(sp=>['lo','hi'].filter(e=>sp.end[e]==='wall' || sp.end[e]==='door').map(e=>({ sp, e })))
       .sort((p,q)=>(p.sp.end[p.e]==='wall' ? 0 : 1)-(q.sp.end[q.e]==='wall' ? 0 : 1));
@@ -561,13 +668,22 @@
     // (at a wall end too: a door on the next wall swings into the corner a run ends in)
     const bayIn=(x, ids, f)=>{ const out=x.sp.end[x.e]==='door';
       if(out && !bayHits(x.sp.side, ...bayAt(x, ids, f, true), f)) return 'out'; return (!out || ids.length) && !bayHits(x.sp.side, ...bayAt(x, ids, f, false), f) ? 'in' : null; };
-    const endsFor=(ids, f)=>{ const e=endsNow(); return e.filter(x=>bayIn(x, ids, f)).concat(e.filter(x=>!bayIn(x, ids, f))); };
+    // in a compact kitchen the fridge alone goes at the run end nearest the way in, on a run that is or turns into the
+    // window's wall (the sink's): door, fridge, then the sink (PD, 12 Dec 2026: "Keep the fridge next to the door, closest
+    // to the door, and then next to the sink")
+    const NEXT={ L:{ lo:'T', hi:'B' }, R:{ lo:'T', hi:'B' }, T:{ lo:'L', hi:'R' }, B:{ lo:'L', hi:'R' } };
+    const winSides=S.filter(s=>wins(s).length), entries=(K.openings||[]).filter(o=>o.getAttr('openType')==='door'), ways=entries.filter(o=>!o.getAttr('passage')).length ? entries.filter(o=>!o.getAttr('passage')) : entries;
+    const ptOf=(s, p)=>s==='T' ? [p, 0] : s==='B' ? [p, K.height()] : s==='L' ? [0, p] : [K.width(), p];
+    const doorDist=({sp, e})=>{ const [x, y]=ptOf(sp.side, e==='hi' ? sp.hi : sp.lo); return Math.min(Infinity, ...ways.map(o=>{ const [ox, oy]=ptOf(o.getAttr('side'), o.getAttr('off')); return Math.hypot(x-ox, y-oy); })); };
+    const toSink=({sp, e})=>{ if(!winSides.length || winSides.includes(sp.side)) return 0; const o=e==='hi' ? 'lo' : 'hi'; return sp.end[o]==='corner' && winSides.includes(NEXT[sp.side][o]) ? 0 : 1; };
+    const endsFor=(ids, f)=>{ let e=endsNow(); if(compactK && !ids.length) e=e.slice().sort((p, q)=>toSink(p)-toSink(q) || doorDist(p)-doorDist(q)); return e.filter(x=>bayIn(x, ids, f)).concat(e.filter(x=>!bayIn(x, ids, f))); };
     const stack=({sp, e}, ids, fr)=>{                                          // fr: the fridge for the bay, or none
       const p0 = e==='hi' ? sp.hi : sp.lo; let p=p0; const d = e==='hi' ? -1 : 1, fridgeOut = sp.end[e]==='door' && !(fr && bayIn({ sp, e }, ids, fr)==='in');
       const put=w=>{ const a = d<0 ? p-w : p; p+=d*w; return [a, a+w]; };
       if(fr && fridgeOut){ sp.fridge=put(bayPx(fr)); sp.fridgeIs=fr; }
       ids.forEach(id=>{ const [a,b]=put(wpx(id)); sp.items.push({ id, a, b, kind:'tall' }); });
       if(fr && !fridgeOut){ sp.fridge=put(bayPx(fr)); sp.fridgeIs=fr; }
+      if(fr && ids.length) together=true;                                       // the fridge in the tall units' stack
       (sp.stackOut=sp.stackOut||{})[e]=sp.end[e]; (sp.stackSpan=sp.stackSpan||{})[e] = e==='hi' ? [p, p0] : [p0, p];   // what is beyond it, and where it stands
       if(e==='hi'){ sp.hi=p; sp.end.hi='tall'; sp.counter.hi=p; } else { sp.lo=p; sp.end.lo='tall'; sp.counter.lo=p; }
       sp.stacked=true; };
@@ -580,7 +696,17 @@
               : sp.side==='L' ? {x0:X+band, x1:X+deep, y0:Y+a, y1:Y+b} : {x0:X+W-deep, x1:X+W-band, y0:Y+a, y1:Y+b};
       return !all().some(o=>{ if(o===sp || o.b-o.a<1) return false; const r=rectOf(o); return r.x0<z.x1-1 && r.x1>z.x0+1 && r.y0<z.y1-1 && r.y1>z.y0+1; }); };
     const fits=(x, w)=>clearOfWindow(x, w) && roomAt(x)>=w && frontClear(x, w);
-    let tallDone=false, fridgeDone=null;
+    let tallDone=false, fridgeDone=null, together=false;
+    // the tall units into the stack of a fridge laid on its own (a plan that keeps the fridge's bay first, below), inward of it
+    // (PD, 11 Dec 2026, his kitchen: the fridge at the door end of one wall, the tall units alone at the end of the next, with
+    // 1.3 m free beside the fridge)
+    const joinFridge=()=>{ const sp=all().find(o=>o.fridge && o.stackSpan && !o.items.some(i=>i.kind==='tall')); if(!sp || !tallIds.length) return false;
+      const e=sp.stackSpan.lo ? 'lo' : 'hi', x={ sp, e }; if(!fits(x, sum(tallIds))) return false;
+      const d = e==='hi' ? -1 : 1; let p = e==='hi' ? sp.hi : sp.lo;
+      tallIds.forEach(id=>{ const w=wpx(id), a = d<0 ? p-w : p; p+=d*w; sp.items.push({ id, a, b:a+w, kind:'tall' }); });
+      const st=sp.stackSpan[e]; sp.stackSpan[e] = e==='hi' ? [p, st[1]] : [st[0], p];
+      if(e==='hi'){ sp.hi=p; sp.counter.hi=p; } else { sp.lo=p; sp.counter.lo=p; }
+      tallDone=true; together=true; return true; };
     function stacks(onlyFridge){
       // a fridge the brief names takes its bay before a smaller one would: beside the tall units where both fit, else on its own
       if(named>=0 && !fridgeDone){ const nf=fridgeOpts[0];
@@ -588,6 +714,7 @@
         if(!fridgeDone) for(const x of endsFor([], nf)){ if(fits(x, bayPx(nf))){ stack(x, [], nf); fridgeDone=nf; break; } } }
       if(!onlyFridge && !tallDone && !fridgeDone)                              // the tall units with the best fridge that fits beside them
         outer: for(const f of fridgeOpts) for(const x of endsFor(tallIds, f)){ const w=sum(tallIds)+bayPx(f); if(tallIds.length && fits(x, w)){ stack(x, tallIds, f); tallDone=true; fridgeDone=f; break outer; } }
+      if(!onlyFridge && !tallDone && fridgeDone && !tallApart) joinFridge();      // the fridge laid first: the tall units beside it where they fit
       if(!onlyFridge && !tallDone) for(const x of endsNow()){ if(x.sp.stacked) continue; const t=tallIds.slice(); while(t.length && !fits(x, sum(t))) t.pop(); if(t.length){ stack(x, t, null); tallDone=true; break; } }
       if(!fridgeDone) outer2: for(const f of fridgeOpts) for(const x of endsFor([], f)){ if(fits(x, bayPx(f))){ stack(x, [], f); fridgeDone=f; break outer2; } }
     }
@@ -773,23 +900,30 @@
       if(best){ const { sp, it }=best; it.b-=W; sp.items.push({ id:once, a:it.b, b:it.b+W, kind:'base' }); pulled=true; } }
     const baseMm=all().reduce((t,sp)=>t+sp.items.filter(i=>i.kind!=='tall').reduce((u,i)=>u+(i.b-i.a),0),0)/MMPX;
     const underWin = sinkIt && wins(sinkIt.sp.side).some(o=>{ const c=o.getAttr('off'), w=o.getAttr('wpx'); return c+w/2>sinkIt.a && c-w/2<sinkIt.b; });
-    const score=(hobAt ? 1000 : 0) + (sinkIt ? 1000 : 0) + (hobAt && hobAt.solid ? 300 : 0) + (underWin ? 300 : 0)
+    // rules in order, never traded (PD, 11 Dec 2026, Meridian Park d2: "the kitchen is completely off because the sink should be
+    // in front of the window generally. That is what we do, and the hob is to the other side"): a plan with the sink under the
+    // window beats every plan without it, then the hob on solid wall beats one under a window; only then the fridge, the run
+    // and the corners. (Before, 300 points each lost to the fridge's 900 and a metre of base run.)
+    const score=(hobAt ? 1000 : 0) + (sinkIt ? 1000 : 0) + (hobAt && hobAt.solid ? 20000 : 0) + (underWin ? 40000 : 0)
       // the fridge and the tall units are the kitchen's key pieces, placed before the runs fill (PD, 23 Nov 2026, Avalon Park
       // G2: "The fridge is in the utility, which is outside the kitchen ... you should also place it along with the key
       // elements there, and then place everything else around it"): a plan that keeps the fridge in the kitchen beats one with more base run
+      // then the tall pieces together, the fridge beside the tall units (apart, for the layout that keeps them so)
+      + (tallDone && fridgeDone && together!==tallApart ? 5000 : 0)
       + (tallDone ? 60 : 0) + (fridgeDone ? 900 + fridgeDone.wMm/20 : 0) + baseMm/10 + cornersUsed.length*40 - settleCost
       // a corner unit with no base run on its other wall (the fridge took it all) turns into nothing: never laid so (PD, 7 Dec
       // 2026, the 10 x 10 kitchen: a blind corner's blind side faced 390 mm of open floor by the fridge)
-      - 2000*cornerOther.filter(o=>!o.items.some(i=>i.kind!=='tall' && i.kind!=='corner')).length;
-    const deadCorners=cornerOther.filter(o=>!o.items.some(i=>i.kind!=='tall' && i.kind!=='corner')).length;
-    return { R, use, avail, all, cornersUsed, sinkIt, hobAt, tallDone, fridgeDone, fillers, wide, between, bays, notes, score, underWin, baseMm, deadCorners };
+      - 2000*cornerOther.filter(o=>deadRun(o)).length;
+    const deadCorners=cornerOther.filter(o=>deadRun(o)).length;
+    return { R, use, avail, all, cornersUsed, sinkIt, hobAt, tallDone, fridgeDone, together, fillers, wide, between, bays, notes, score, underWin, baseMm, deadCorners };
     };
     const variants=[new Set()].concat(CORNERS.map(c=>new Set([c.k])), [new Set(CORNERS.map(c=>c.k))]).flatMap(o=>[[o,false],[o,true]]).flatMap(v=>small ? [v.concat(false), v.concat(true)] : [v.concat(false)]);
     const best_=list=>list.reduce((b,p)=>!b || p.score>b.score+0.5 ? p : b, null);
     const t0=performance.now(); let P=best_(variants.map(planK));
     // the fullest plan left the fridge out: the same with fewer walls (a U, a parallel kitchen) too
     // (or left a corner unit facing no run: PD, 7 Dec 2026, the 10 x 10 kitchen)
-    if(!forced && P && (!P.fridgeDone || P.deadCorners)) P=best_([P, ...variants.flatMap(v=>[3, 'par'].map(m=>planK([v[0], v[1], v[2], m])))]);
+    // (or left the hob or the sink out: the 9 x 9 kitchen, 11 Dec 2026)
+    if(!forced && P && (!P.fridgeDone || P.deadCorners || !P.hobAt || !P.sinkIt)) P=best_([P, ...variants.flatMap(v=>[3, '-T', '-B', '-L', '-R', 'par'].map(m=>planK([v[0], v[1], v[2], m])))]);
     // a whole home's kitchen keeps to its share of the budget (PD, 24 Oct 2026: "it is okay to give up to 45% of the value
     // to the kitchen. Ideally, it should be at the 40% mark"; js/budget_fit.js HL_SHARE): a U or G kitchen that would come to
     // more than that even at its leanest is planned as the L that seats the sink and the hob best. The fit then brings what
@@ -797,7 +931,7 @@
     const SH=window.HL_SHARE, B_=SH && SH.budget(), wallsOf=p=>p && p.use ? p.use.size : 0;
     if(SH && B_ && wallsOf(P)>2 && SH.whole() && !(forced && forced.length>2)){ const was=planCost(P, kit), cap=B_*SH.split().kitchenMax;
       if(was>cap){ const L_=best_(variants.map(v=>planK([v[0], v[1], v[2], 2])));
-        if(L_ && L_.score>=0 && L_.hobAt && L_.sinkIt){ const shape=wallsOf(P)===4 ? 'a G' : 'a U'; P=L_;
+        if(L_ && L_.score>=0 && L_.hobAt && L_.sinkIt && (tallApart || !P.together || L_.together) && (L_.underWin || !P.underWin) && (L_.hobAt.solid || !P.hobAt || !P.hobAt.solid)){ const shape=wallsOf(P)===4 ? 'a G' : 'a U'; P=L_;
           kNote(`Kitchen: an L, not ${shape}, to keep it within ${Math.round(100*SH.split().kitchenMax)}% of the ₹${(Math.round(B_/10000)/10).toLocaleString('en-IN')}L budget (at its leanest that kitchen comes to about ₹${(Math.round(was/10000)/10).toLocaleString('en-IN')}L, this one about ₹${(Math.round(planCost(L_, kit)/10000)/10).toLocaleString('en-IN')}L).`); } } }
     // the shape whose base run is nearest what homes like this one have at this budget: the fullest plan unless a smaller one
     // (a U, a parallel kitchen, an L, one wall) comes 10% of that run nearer, still seating the hob and the sink (and the fridge
@@ -808,7 +942,7 @@
     // (the whole budget for a kitchen alone, its share of a whole home's), and then the fullest of those that fits
     const kCap=B_ ? (SH.whole() ? B_*SH.split().kitchenMax : B_) : null;
     if(RK && RK.baseRunM && P && P.score>=0 && !forced && !(kCap && planCost(P, kit)<=kCap)){ const want=RK.baseRunM*1000, off=p=>Math.abs(p.baseMm-want)/want;
-      const ok=p=>p && p.score>=0 && p.hobAt && p.sinkIt && (!P.fridgeDone || p.fridgeDone);
+      const ok=p=>p && p.score>=0 && p.hobAt && p.sinkIt && (!P.fridgeDone || p.fridgeDone) && (tallApart || !P.together || p.together) && (p.underWin || !P.underWin) && (p.hobAt.solid || !P.hobAt || !P.hobAt.solid);
       const smaller=[3, 'par', 2, 1].map(m=>best_(variants.map(v=>planK([v[0], v[1], v[2], m])))).filter(ok), fits=kCap ? smaller.filter(p=>planCost(p, kit)<=kCap) : [];
       const near=fits.length ? fits.reduce((b,p)=>p.baseMm>b.baseMm ? p : b) : smaller.reduce((b,p)=>off(p)<off(b)-0.1 ? p : b, P);
       if(near!==P){ const was=Math.round(P.baseMm/100)/10; P=near;
@@ -817,6 +951,7 @@
     P.notes.forEach(t=>kNote(t));
     if(P.score<0) return;
     const { R, use, all, cornersUsed, sinkIt, hobAt, tallDone, fridgeDone, fillers, wide, between, bays, underWin } = P;
+    if(tallDone && fridgeDone && !P.together && !tallApart) kNote('Kitchen: the fridge stands apart from the tall units: no run end here takes them side by side, clear of the windows, the door and the hob.');
     if(!plan.wet) window.HL_KITCHEN_PLAN = P;                                                       // the plan laid, for checking
     K.setAttr('kitchenWalls', P.avail || [...P.use]);                                  // the walls that take a run: the kitchen's layouts (js/room_layouts.js)
     const fillerId=kit.filler ? pick(kit.filler) : null, wallFillers=[];
@@ -900,9 +1035,15 @@
     // with the most wall run while the row stays within a fifth over theirs; a wall left out keeps its wall bare, the row on
     // the next wall running into the corner
     if(RK && RK.wallRunM){ const dry=upper(wD, true, true), len=s=>(dry[s]||[]).reduce((t,x)=>t+x.items.reduce((u,i)=>u+i.b-i.a, 0)+Math.max(0, x.hi-x.lo), 0)/MMPX;
-      const want=RK.wallRunM*1000, order=Object.keys(dry).sort((a,b)=>(chim && b===chim.side) - (chim && a===chim.side) || len(b)-len(a)), keep=new Set(); let tot=0;
+      // the sink's wall keeps its wall units too, where it has room beside its window (PD, 11 Dec 2026: "Is there a specific
+      // reason why we don't have some modules in this part of the kitchen, in the wall and the loft?"; the water purifier
+      // goes in a wall unit beside the sink, js/rules_complete.js), over and above the homes' run: the other walls are
+      // picked as before, the hob's first, then the longest, and the sink's is added to them, never put in place of one
+      const sinkSide=sinkIt && sinkIt.sp && sinkIt.sp.side, sinkKeep=sinkSide && (!chim || chim.side!==sinkSide) && len(sinkSide)>=300 ? sinkSide : null;
+      const want=RK.wallRunM*1000, order=Object.keys(dry).filter(s=>s!==sinkKeep).sort((a,b)=>(chim && b===chim.side) - (chim && a===chim.side) || len(b)-len(a)), keep=new Set(); let tot=0;
       order.forEach(s=>{ if(!keep.size || tot+len(s)<=want*1.2){ keep.add(s); tot+=len(s); } });
-      if(keep.size<order.length){ rowWalls=keep;
+      if(sinkKeep){ keep.add(sinkKeep); tot+=len(sinkKeep); }
+      if(keep.size<Object.keys(dry).length){ rowWalls=keep;
         kNote(`Kitchen: wall units on the ${[...keep].map(s=>WALL_NAME[s]).join(' and ')} only (about ${Math.round(tot/100)/10} m): ${RT.who} at this budget have about ${RK.wallRunM} m of them.`); } }
     const placedWall=[], wallGaps=[], wf=wpick('kWallFiller');
     // the kit's narrowest wall unit made to measure (a Gola one-shutter unit, 300 to 600 mm): what the catalogue's widths
@@ -1228,14 +1369,25 @@
   // have (has: 'Crockery unit', 'Study unit', 'Foyer unit' ...), or yes without the model or for a room alone
   const realTier=()=>window.HL_SHARE && HL_SHARE.real ? HL_SHARE.real() : null;
   const realHas=name=>{ const t=realTier(); return !t || !t.has || t.has[name]==null || t.has[name]>=0.5; };
-  function wardrobeOn(room, side, maxFt, plan){
-    // a wardrobe about as wide as homes like this one have at this budget (a fifth over theirs at most)
-    { const t=realTier(), m=t && t.bedrooms && t.bedrooms.wardrobeM; if(m) maxFt=Math.min(maxFt, m*1.2/0.3048); }
-    const [a,b]=longestClearOnSide(room, side), L=sideLen(room, side), inset=WALL_PX+2, fl=toPx(WARDROBE_FILLER_MM);
+  // A wall either has wardrobes or it doesn't, and one that has them has them across it (PD, 11 Dec 2026, Meridian Park d2:
+  // "on a given wall, we should either have a wardrobe or not ... place wardrobes, like the top wall units, across the wall
+  // wherever space is available. If placing a loft, we should do that also across. There's no point leaving patches empty
+  // unless there is a window"): every clear stretch of the wall (between its corners, doors, door swings and windows) at
+  // least WARDROBE_OPEN_LEAST_MM long takes a wardrobe run made to it, a loft on each unit. No width cap: the 8 ft (7 ft in a
+  // dressing room) and the "about as wide as homes like this one" caps left 3 ft of bare wall beside a wardrobe.
+  function clearStretches(room, side){
+    const L=sideLen(room, side), inset=WALL_PX+2, m=8, out=[];
+    const occ=openingSpans(room, side).concat(swingSpansOnSide(room, side, 2.3*FT)).map(([a,b])=>[a-m, b+m]).sort((p,q)=>p[0]-q[0]);
+    let cur=inset; occ.forEach(([a,b])=>{ if(a>cur) out.push([cur, Math.min(a, L-inset)]); cur=Math.max(cur, b); });
+    if(cur<L-inset) out.push([cur, L-inset]);
+    return out.filter(([a,b])=>b-a>=toPx(WARDROBE_OPEN_LEAST_MM));
+  }
+  function wardrobeOn(room, side, plan){ clearStretches(room, side).forEach(([a,b])=>wardrobeRun(room, side, a, b, plan)); }
+  function wardrobeRun(room, side, a, b, plan){
+    const L=sideLen(room, side), inset=WALL_PX+2, fl=toPx(WARDROBE_FILLER_MM);
     const wallLo=a<=inset+1, wallHi=b>=L-inset-1;
     const lo=wallLo ? WALL_HALF+fl : a+0.15*FT, hi=wallHi ? L-WALL_HALF-fl : b-0.15*FT;
-    let span=Math.min(hi-lo, maxFt*FT); if(hi-lo-span<toPx(WARDROBE_OPEN_LEAST_MM)) span=hi-lo;             // too little left to use: the whole wall
-    const mid=span<hi-lo-1 ? (wallLo ? lo+span/2 : wallHi ? hi-span/2 : (lo+hi)/2) : (lo+hi)/2;   // capped: against its wall
+    const span=hi-lo, mid=(lo+hi)/2;
     const laid=[];                                                                              // [a, b, height ft] of what is laid
     // a slider whose range takes the whole span (the 2-door to 2200, the 3-door from 2250), else the widest that fits
     const sliders=HL_ROLE.wardrobeSliding||[], spanMm=span/MMPX;
@@ -1509,11 +1661,11 @@
         && !(window.SCSpace && SCSpace.of(K).includes(r)) && Math.min(r.width(), r.height())>=5*FT && Math.max(r.width(), r.height())>=6*FT)
       .forEach(r=>{ try{ kitchen(r, Object.assign({}, plan, { wet:true })); }catch(e){ console.warn('[hl] wet kitchen', e); } });
     const beds=[M,B2,B3].concat(window.homeBedrooms ? homeBedrooms().slice(3) : []);          // every bedroom, a fourth and on too
-    beds.forEach(bd=>{ if(!bd) return; const p=planBedroom(bd); if(p.wardrobeSide) wardrobeOn(bd, p.wardrobeSide, 8, plan); });
+    beds.forEach(bd=>{ if(!bd) return; const p=planBedroom(bd); if(p.wardrobeSide) wardrobeOn(bd, p.wardrobeSide, plan); });
     // every walk-in holds its wardrobe, not only the one named "Dress": a bedroom a walk-in serves has none of its own
     // (Pine Forest's 4-bed homes have three walk-ins and came out with one wardrobe, 6 Nov 2026); a walk-in's second piece
     // ("Dress 2 (2)") is the same room
-    layer.find('.room').filter(r=>r.getAttr('rtype')==='dress' && !/\(\d+\)$/.test(r.getAttr('roomLabel')||'')).forEach(DR=>{ const w=bestClearWall(DR,3); if(w) wardrobeOn(DR, w.side, 7, plan); });
+    layer.find('.room').filter(r=>r.getAttr('rtype')==='dress' && !/\(\d+\)$/.test(r.getAttr('roomLabel')||'')).forEach(DR=>{ const w=bestClearWall(DR,3); if(w) wardrobeOn(DR, w.side, plan); });
     beds.forEach(bd=>{ if(!bd) return; const p=planBedroom(bd); if(!p.hasDress) return;
       const ov=ROOM_LAYOUT[bd.getAttr('roomLabel')]||{}; let ds=ov.dresserSide;
       if(!ds){ const w=bestClearWall(bd,3,['T','B','R','L'].filter(s=>s!==p.bedSide)); ds=w&&w.side; }

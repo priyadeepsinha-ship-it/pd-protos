@@ -372,6 +372,26 @@ const CHECKS = {
       ok.push(where+' '+fw+' mm'); });
     return { ok:!bad.length && ok.length>0, found:bad.length ? bad.join('; ') : ok.length ? 'fillers under their panels: '+ok.join(', ') : 'no filler under a loft' }; })`)(x),
   // one dining set in the home: a set they said yes to takes the rules' place, never a second set beside it (case 19)
+  // the dining set in its bay (case 27): at least x.seats seats, its long side along the longer side of the part it stands in
+  // (a part within 5% of square takes either), its middle within x.within ft of the part's middle
+  diningBay: (x) => run(`(x => { const F=FT, box=g=>{ const b=g.getClientRect({ relativeTo:layer }); return { x:b.x/F, y:b.y/F, w:b.width/F, h:b.height/F }; };
+    const d=layer.find('.sku').find(g=>!g.getAttr('prop') && /dining/i.test((g.getAttr('skuId')||'')+' '+((((typeof SKU_META!=='undefined' && SKU_META[g.getAttr('skuId')])||{}).hl||{}).category||''))); if(!d) return { ok:false, found:'no dining set' };
+    const nm=(SKUS[d.getAttr('skuId')]||{}).name||d.getAttr('skuId'), seats=+((String(nm).match(/(\\d)[ -]?seater/i)||[])[1]) || (/^w_dining$/.test(d.getAttr('skuId')) ? 6 : 0);
+    const D=box(d), cx=D.x+D.w/2, cy=D.y+D.h/2, P=layer.find('.room').find(r=>{ const b=box(r); return cx>=b.x && cx<=b.x+b.w && cy>=b.y && cy<=b.y+b.h; }); if(!P) return { ok:false, found:nm+' in no room' };
+    const R=box(P), sq=Math.abs(R.w-R.h)<0.05*Math.max(R.w, R.h), along=sq || ((D.w>=D.h)===(R.w>=R.h)), off=Math.hypot(cx-(R.x+R.w/2), cy-(R.y+R.h/2));
+    const ok=seats>=(x.seats||0) && along && off<=(x.within||1)+0.05;
+    return { ok, found:nm+' ('+(seats||'?')+' seats) '+(along ? 'along' : 'across')+' its '+R.w.toFixed(1)+' x '+R.h.toFixed(1)+' ft part, '+off.toFixed(1)+' ft from its middle' }; })`)(x),
+  // the walkway behind the sofa, not in front of it (case 27): a sofa with the dining set behind it keeps at least x.ft
+  // between its back and the dining set
+  walkBehindSofa: (x) => run(`(x => { const F=FT, box=g=>{ const b=g.getClientRect({ relativeTo:layer }); return { x:b.x/F, y:b.y/F, w:b.width/F, h:b.height/F }; };
+    const sofas=layer.find('.sku').filter(g=>!g.getAttr('prop') && /sofa|sectional/i.test((g.getAttr('skuId')||'')+' '+((SKUS[g.getAttr('skuId')]||{}).name||'')) && !/bed/i.test(g.getAttr('skuId')||''));
+    const s=sofas.sort((a,b)=>{ const p=box(a), q=box(b); return q.w*q.h-p.w*p.h; })[0], d=layer.find('.sku').find(g=>!g.getAttr('prop') && /dining/i.test((g.getAttr('skuId')||'')+' '+((((typeof SKU_META!=='undefined' && SKU_META[g.getAttr('skuId')])||{}).hl||{}).category||'')));
+    if(!s || !d) return { ok:false, found:!s ? 'no sofa' : 'no dining set' };
+    const S=box(s), D=box(d), faces={ 0:'B', 90:'L', 180:'T', 270:'R' }[((Math.round(s.rotation())%360)+360)%360];
+    const gap=faces==='B' ? S.y-(D.y+D.h) : faces==='T' ? D.y-(S.y+S.h) : faces==='R' ? S.x-(D.x+D.w) : D.x-(S.x+S.w);
+    const across=faces==='B'||faces==='T' ? Math.min(S.x+S.w, D.x+D.w)-Math.max(S.x, D.x) : Math.min(S.y+S.h, D.y+D.h)-Math.max(S.y, D.y);
+    if(across<=0 || gap<0) return { ok:!x.behind, found:'the dining set is not behind the sofa' };
+    return { ok:gap>=(x.ft||3)-0.05, found:gap.toFixed(1)+' ft between the sofa\\'s back and the dining set' }; })`)(x),
   diningSets: (x) => run(`(x => { const isSet=n=>{ const id=n.getAttr('skuId')||'', m=(typeof SKU_META!=='undefined' && SKU_META[id]) || {}, h=m.hl||{};
       return !n.getAttr('prop') && (/^(w_dining|hlf_dining_\\d)$/.test(id) || /dining-tables/.test(String(h.category||''))); };
     const sets=layer.find('.sku').filter(isSet).map(n=>((SKUS[n.getAttr('skuId')]||{}).name||n.getAttr('skuId'))+' in '+((roomOf(n)||{ getAttr:()=>'no room' }).getAttr('roomLabel')));
@@ -603,6 +623,40 @@ const CHECKS = {
       L.forEach((p,i)=>L.slice(i+1).forEach(q=>{ const ox=Math.min(p.b.x+p.b.width, q.b.x+q.b.width)-Math.max(p.b.x, q.b.x), oy=Math.min(p.b.y+p.b.height, q.b.y+q.b.height)-Math.max(p.b.y, q.b.y), oz=Math.min(p.z1, q.z1)-Math.max(p.z0, q.z0);
         if(ox>10*MM && oy>10*MM && oz>0.03) bad.push(p.n+' and '+q.n); })); });
     return { ok:!bad.length, found:bad.length ? 'overlapping: '+bad.join('; ') : 'apart' }; })`)(x),
+  // the sink under the kitchen's window and the hob on another run, on solid wall (case 28, PD 11 Dec 2026, Meridian Park d2:
+  // "the sink should be in front of the window generally. That is what we do, and the hob is to the other side")
+  sinkWindow: (x) => run(`(x => { const F=FT, defOf=g=>MODULES[g.getAttr('modType')]||{}, bad=[], ok=[];
+    const along=(g, R)=>{ const s=modSide(g); return (s==='T'||s==='B') ? g.x()-R.x() : g.y()-R.y(); };
+    layer.find('.room').filter(r=>r.getAttr('rtype')==='kitchen').forEach(K=>{ const lab=K.getAttr('roomLabel');
+      const wins=(K.openings||[]).filter(o=>o.getAttr('openType')==='window').map(o=>({ side:o.getAttr('side'), a:o.getAttr('off')-o.getAttr('wpx')/2, b:o.getAttr('off')+o.getAttr('wpx')/2 }));
+      const mine=layer.find('.modular').filter(g=>roomOf(g)===K), sink=mine.find(g=>defOf(g).d2==='sink'), hob=mine.find(g=>defOf(g).d2==='hob');
+      if(!wins.length){ ok.push(lab+': no window'); return; }
+      if(!sink || !hob){ bad.push(lab+': '+(!sink ? 'no sink' : 'no hob')); return; }
+      const under=(g)=>{ const s=modSide(g), c=along(g, K); return wins.some(w=>w.side===s && c>=w.a-0.25*F && c<=w.b+0.25*F); };
+      if(!under(sink)) bad.push(lab+': the sink on wall '+modSide(sink)+' at '+(along(sink, K)/F).toFixed(1)+' ft, not under a window ('+wins.map(w=>w.side+' '+(w.a/F).toFixed(1)+'-'+(w.b/F).toFixed(1)).join(', ')+')');
+      if(under(hob)) bad.push(lab+': the hob under a window on wall '+modSide(hob));
+      if(x.otherRun && modSide(hob)===modSide(sink)) bad.push(lab+': the hob on the same run as the sink (wall '+modSide(sink)+')');
+      if(!bad.length) ok.push(lab+': the sink under the window on wall '+modSide(sink)+', the hob on wall '+modSide(hob)); });
+    return { ok:!bad.length && ok.length>0, found:bad.length ? bad.join('; ') : ok.join('; ')||'no kitchen' }; })`)(x),
+  // a bedroom wall with wardrobes has them across it, with a loft over each (case 28, PD 11 Dec 2026: "on a given wall, we
+  // should either have a wardrobe or not ... place wardrobes, like the top wall units, across the wall wherever space is
+  // available. If placing a loft, we should do that also across"): no stretch of that wall clear of doors, their swings and
+  // windows is left open for `openMm` or more, and the lofts run as wide as the wardrobes under them
+  wardrobesAcross: (x) => run(`(x => { const F=FT, MM=F/304.8, defOf=g=>MODULES[g.getAttr('modType')]||{}, hl=g=>defOf(g).hl||{}, bad=[], ok=[];
+    const mount=g=>(g.getAttr('mountFt')!=null ? g.getAttr('mountFt') : defOf(g).mountFt)||0, wOf=g=>(g.getAttr('wft')||defOf(g).wFt||0)*F;
+    const along=(g, R)=>{ const s=modSide(g); return (s==='T'||s==='B') ? g.x()-R.x() : g.y()-R.y(); };
+    const isLoft=g=>/loft/i.test((hl(g).role||'')+' '+(hl(g).group||'')) || /^LF-/.test(hl(g).code||'');
+    layer.find('.room').filter(r=>/^(bed|dress)$/.test(r.getAttr('rtype')||'') && (!x.of || x.of.includes(r.getAttr('roomLabel')))).forEach(R=>{ const lab=R.getAttr('roomLabel');
+      const ward=layer.find('.modular').filter(g=>roomOf(g)===R && hl(g).group==='Wardrobe' && !isLoft(g) && mount(g)<0.5);
+      [...new Set(ward.map(g=>modSide(g)))].forEach(s=>{ const on=ward.filter(g=>modSide(g)===s), spans=on.map(g=>[along(g, R)-wOf(g)/2, along(g, R)+wOf(g)/2]).sort((p,q)=>p[0]-q[0]);
+        const L=(s==='T'||s==='B') ? R.width() : R.height(), inset=WALL_PX+2, m=8, occ=openingSpans(R, s).concat(swingSpansOnSide(R, s, 2.3*F)).map(([a,b])=>[a-m, b+m]).sort((p,q)=>p[0]-q[0]);
+        const clear=[]; let cur=inset; occ.forEach(([a,b])=>{ if(a>cur) clear.push([cur, Math.min(a, L-inset)]); cur=Math.max(cur, b); }); if(cur<L-inset) clear.push([cur, L-inset]);
+        clear.forEach(([a,b])=>{ let p=a; spans.forEach(([u,v])=>{ if(v<=a || u>=b) return; if(u-p>=(x.openMm||600)*MM) bad.push(lab+' wall '+s+': '+Math.round((u-p)/MM)+' mm left open at '+(p/F).toFixed(1)+' ft'); p=Math.max(p, v); });
+          if(b-p>=(x.openMm||600)*MM) bad.push(lab+' wall '+s+': '+Math.round((b-p)/MM)+' mm left open at '+(p/F).toFixed(1)+' ft'); });
+        const body=on.filter(g=>!/Filler$|Panel$/.test(hl(g).role||'')).reduce((t,g)=>t+wOf(g),0), lofts=layer.find('.modular').filter(g=>roomOf(g)===R && isLoft(g) && modSide(g)===s && !/Filler$|Panel$|side/i.test(hl(g).role||'')).reduce((t,g)=>t+wOf(g),0);
+        if(x.lofts && lofts<body-60*MM) bad.push(lab+' wall '+s+': lofts '+Math.round(lofts/MM)+' mm over '+Math.round(body/MM)+' mm of wardrobe');
+        ok.push(lab+' wall '+s+': '+Math.round(body/MM)+' mm of wardrobe'+(x.lofts ? ', '+Math.round(lofts/MM)+' mm of loft' : '')); }); });
+    return { ok:!bad.length && ok.length>0, found:bad.length ? bad.slice(0, 8).join('; ') : ok.join('; ')||'no wardrobe' }; })`)(x),
   openEdges: (x) => run(`(x => { const defOf=g=>MODULES[g.getAttr('modType')]||{}, hl=g=>defOf(g).hl||{}, F=FT, out=[], bad=[];
     layer.find('.modular').filter(g=>roomOf(g) && /^(Wardrobe|Base|Tall)$/.test(hl(g).group||'') && (defOf(g).mountFt||0)<0.5 && !/Loft$|^wardrobeLoft|^loft/.test(hl(g).role||'')).forEach(g=>{
       const r=roomOf(g), turned=(Math.round(g.rotation())%180)!==0, w=(g.getAttr('wft')||defOf(g).wFt||0)*F, half=w/2, ax=Math.cos(g.rotation()*Math.PI/180), ay=Math.sin(g.rotation()*Math.PI/180);

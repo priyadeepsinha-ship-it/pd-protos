@@ -667,6 +667,64 @@ function placeModAt(id, room, side, centerLocal, lenFt){
   g.rotation(rot); g.position({x:cx,y:cy}); redrawModule(g); repriceModule(g);
   return g;
 }
+// the free stretches (px along the wall, from the room's corner) of one wall of a unit's room at the unit's height
+function freeAlong(g, room, side){
+  const def=MODULES[g.getAttr('modType')]||{}, rx=room.x(), ry=room.y(), rw=room.width(), rh=room.height(), H=side==='T'||side==='B';
+  const dpx=g.getAttr('dft')*FT, L=H ? rw : rh, inset=WALL_HALF;   // from the side walls' inner faces, as the units on the back wall stand off it
+  const lo=def.mountFt||def.baseFt||0, hi=lo+(def.heightFt||g.getAttr('hft')||0);
+  const strip=side==='T' ? { x:rx, y:ry, w:rw, h:dpx+WALL_HALF } : side==='B' ? { x:rx, y:ry+rh-dpx-WALL_HALF, w:rw, h:dpx+WALL_HALF }
+    : side==='L' ? { x:rx, y:ry, w:dpx+WALL_HALF, h:rh } : { x:rx+rw-dpx-WALL_HALF, y:ry, w:dpx+WALL_HALF, h:rh };
+  const occ=openingSpans(room, side, { ignoreWindows:hi<3.2 }).concat(def.mountFt ? [] : swingSpansOnSide(room, side, dpx));
+  layer.find('.modular').forEach(u=>{ if(u===g || roomOf(u)!==room) return; const d=MODULES[u.getAttr('modType')]||{}, a=d.mountFt||d.baseFt||0, b=a+(d.heightFt||u.getAttr('hft')||0);
+    if(!(a<hi-0.05 && b>lo+0.05)) return;
+    const t=(((Math.round(u.rotation())%180)+180)%180)!==0, uw=u.getAttr('wft')*FT, ud=u.getAttr('dft')*FT;   // its own footprint, not its outline
+    const B={ x:u.x()-(t ? ud : uw)/2, y:u.y()-(t ? uw : ud)/2, w:t ? ud : uw, h:t ? uw : ud }; if(!overlapsRect(strip, { x:B.x+0.5, y:B.y+0.5, w:B.w-1, h:B.h-1 })) return;
+    occ.push(H ? [B.x-rx, B.x+B.w-rx] : [B.y-ry, B.y+B.h-ry]); });
+  occ.sort((p,q)=>p[0]-q[0]);
+  const free=[]; let cur=inset; occ.forEach(([a,b])=>{ if(a>cur) free.push([cur, Math.min(a, L-inset)]); cur=Math.max(cur, b); }); if(cur<L-inset) free.push([cur, L-inset]);
+  return { free, L, inset };
+}
+// the unit on that wall, its back to it and its front into the room, centred `c` px along it
+function putOnWall(g, room, side, c){
+  const rx=room.x(), ry=room.y(), rw=room.width(), rh=room.height(), dpx=g.getAttr('dft')*FT;
+  g.rotation({ T:0, B:180, L:270, R:90 }[side]);
+  g.position(side==='T' ? { x:rx+c, y:ry+WALL_HALF+dpx/2 } : side==='B' ? { x:rx+c, y:ry+rh-WALL_HALF-dpx/2 }
+    : side==='L' ? { x:rx+WALL_HALF+dpx/2, y:ry+c } : { x:rx+rw-WALL_HALF-dpx/2, y:ry+c });
+  redrawModule(g); repriceModule(g);
+}
+// a corner unit: an L corner takes either end of a run, a blind corner the end on its blind side (left or right as
+// you face it); null for any other unit
+function cornerEnd(g){
+  const m=MODULES[g.getAttr('modType')]||{}, KK=window.SC_KITCHEN_KIT, it=KK && KK.items && KK.items[(m.v3 && m.v3.of) || (m.hl && m.hl.id) || g.getAttr('modType')];
+  const job=it ? it[0] : '', t=((m.hl && (m.hl.code+' '+m.hl.name+' '+(m.hl.role||''))) || '').toUpperCase();
+  if(/^(corner-l|wall-corner)$/.test(job) || (!job && /\b(BLC|WLC)/.test(t))) return 'either';
+  if(/blind-left|corner-left/.test(job) || (!job && /(BBC|WBC|TBC)\S*LEFT/.test(t))) return 'left';
+  if(/blind-right|corner-right/.test(job) || (!job && /(BBC|WBC|TBC)\S*RIGHT/.test(t))) return 'right';
+  return null;
+}
+// a unit let go by hand: on the wall nearest where it was dropped, turned to face the room, in the free stretch of that
+// wall nearest the drop at its own height (other units on the wall or in its corners, doors and their swings, and
+// windows for a unit that rises past the sill kept clear); a corner unit goes into a free corner, the drop's wall first;
+// with no room it goes back where it was (PD, 12 Dec 2026: "We need to test what the manual journey of placing volumes
+// and resizing them is": a unit dragged to another wall stayed side-on, one dropped on the run sat on the unit there,
+// and "for the corner, L corner, it's just about placing that piece and then figuring it out afterwards")
+function seatModule(g, from){
+  const room=roomOf(g), def=MODULES[g.getAttr('modType')]; if(!room || !def || /island/i.test(((def.hl||{}).group||'')+' '+(def.n||''))) return null;
+  const at={ x:g.x(), y:g.y() }, rx=room.x(), ry=room.y(), rw=room.width(), rh=room.height(), wpx=g.getAttr('wft')*FT;
+  const dist={ T:at.y-ry, B:ry+rh-at.y, L:at.x-rx, R:rx+rw-at.x }, sides=Object.keys(dist).sort((a,b)=>dist[a]-dist[b]), corner=cornerEnd(g);
+  const fitIn=(free, want)=>free.filter(([a,b])=>b-a>=wpx-1).map(([a,b])=>{ const c=Math.max(a+wpx/2, Math.min(b-wpx/2, want)); return { c, d:Math.abs(c-want) }; }).sort((p,q)=>p.d-q.d)[0];
+  if(corner){
+    // facing the unit, its left is the wall's start on the top and right walls and its end on the bottom and left ones
+    for(const side of sides){ const { free, L, inset }=freeAlong(g, room, side), startIsLeft=side==='T'||side==='R';
+      const ends=corner==='either' ? [inset, L-inset] : [((corner==='left')===startIsLeft) ? inset : L-inset];
+      const along=(side==='T'||side==='B') ? at.x-rx : at.y-ry; ends.sort((p,q)=>Math.abs(p-along)-Math.abs(q-along));
+      for(const e of ends){ const f=fitIn(free, e); if(f && f.d<=wpx/2+2){ putOnWall(g, room, side, f.c); return { side, put:true, corner:true }; } } }
+  }
+  const side=sides[0], { free }=freeAlong(g, room, side), along=(side==='T'||side==='B') ? at.x-rx : at.y-ry, fits=fitIn(free, along);
+  if(!fits){ if(from){ g.position({ x:from.x, y:from.y }); g.rotation(from.rot); } return { side, put:false }; }
+  putOnWall(g, room, side, fits.c);
+  return { side, put:true, moved:fits.d>FT*0.25 };
+}
 // place a module on the longest CLEAR stretch of a wall (never across a door/swing; windows too unless opts.ignoreWindows)
 function placeModClear(id, room, side, opts){
   opts=opts||{}; const def=MODULES[id];
@@ -1297,7 +1355,12 @@ function needModels(ids){
     // at the round table) once got the first piece's finished load back, so the second was never fetched and its sofa
     // and coffee table were missing in 3D (21 Oct 2026)
     const key=S.lazy;
-    return LAZY[key] || (LAZY[key]=fetch(S.lazy).then(r=>{ if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+    // two ids on one model file (coffeeRound and hlf_coffee_round): the second takes the first's model once it is in
+    // (10 Dec 2026: it waited on the first's load and was never given one, so it stayed out of 3D)
+    if(LAZY[key]) return LAZY[key].then(()=>{ const o=Object.values(SKUS).find(x=>x!==S && x.lazy===key && x.proto); if(!o || S.proto) return;
+      Object.assign(S, { unit:o.unit, unitX:o.unitX, unitY:o.unitY, unitZ:o.unitZ, proto:o.proto, topImg:o.topImg });
+      clearTimeout(_lazyRefresh); _lazyRefresh=setTimeout(()=>{ if(window.refresh3DIfActive) refresh3DIfActive(); }, 120); });
+    return (LAZY[key]=fetch(S.lazy).then(r=>{ if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
       .then(buf=>new Promise((res,rej)=>loader.parse(buf,'',res,rej))).then(gltf=>{ plainPoints(gltf.scene);
         if(def.rotX||def.rotY){ gltf.scene.rotation.set(THREE.MathUtils.degToRad(def.rotX||0), THREE.MathUtils.degToRad(def.rotY||0), 0); gltf.scene.updateMatrixWorld(true); }
         const size=new THREE.Box3().setFromObject(gltf.scene).getSize(new THREE.Vector3());
@@ -1571,7 +1634,10 @@ function addModule(id){
   g.setAttr('price', unitPrice(def, lf, def.heightFt, def.depthFt, 'premium', {}));
   drawModule2D(g, def, L, D, g.getAttr('finish'));
   g.on('dragmove', ()=>{ g.position({x:snap(g.x()), y:snap(g.y())}); drawSnapGuides(snapEdges(g)); updateSelLabel(); });
-  g.on('dragend', ()=>{ snapEdges(g, 28); clearSnapGuides(); updateSelLabel(); });
+  g.on('dragstart', ()=>{ g._from={ x:g.x(), y:g.y(), rot:g.rotation() }; });
+  g.on('dragend', ()=>{ clearSnapGuides(); const r=seatModule(g, g._from); if(!r) snapEdges(g, 28);
+    else if(!r.put && typeof toast==='function') toast(`No room for ${g.getAttr('label')||'it'} on that wall: it went back where it was.`, 4000);
+    selectNode(g); updateSelLabel(); updateSummary(); layer.batchDraw(); if(typeof refresh3DIfActive==='function') refresh3DIfActive(); });
   g.on('transformend', ()=>{ clearSnapGuides(); updateSelLabel(); });
   g.on('mouseenter', ()=>{ if(tool==='select'&&!panning) stage.container().style.cursor='move'; });
   g.on('mouseleave', ()=>{ if(!panning) stage.container().style.cursor = tool==='room'?'crosshair':'default'; });
@@ -1815,7 +1881,8 @@ function quoteTotals(){   // the maths is the engine's (engine/quote.js): the ca
     // work done on site that stands as a unit (a glass partition, trim panelling): SKU Creator prices it as a service
     // (its price_class), so it takes the services' discount, not the woodwork's (SKU Creator price rule, 21 Oct 2026)
     const service=!appliance && !furnishing && ((def.hl||{}).price_class==='services');
-    const c=!appliance && !furnishing && !service && window.moduleCost ? moduleCost(g) : null; return { price:g.getAttr('price'), appliance, furnishing, service, cost:c ? c.full : null }; });
+    const c=!appliance && !furnishing && !service && window.moduleCost ? moduleCost(g) : null; return { price:g.getAttr('price'), appliance, furnishing, service, cost:c ? c.full : null }; })
+    .concat(window.SCPanels ? SCPanels.units() : []);   // wall panels drawn by hand: woodwork made to order, estimated (js/panel_draw.js)
   const pieces=layer.find('.sku').map(g=>({ price:g.getAttr('price')||0, accepted:!!g.getAttr('accepted') }));
   // the budget in the panel (pre-filled with the customer's; a designer may set another), else the customer's
   const bi=document.getElementById('budgetInput'), typed=bi ? parseInt(String(bi.value||'').replace(/[^\d]/g,''),10) : 0;
@@ -2529,7 +2596,7 @@ function custStage(c){ return (c&&c.stage) || (c&&(c.transcript||c.brief)?'visit
 // a persona that stands for a Homebook test home is shown by its customer ID; the persona name stays as design context
 function rosterIdOf(c){ const key=c && (c.__key || CUSTOMER_ORDER.find(k=>CUSTOMERS[k]===c)); return (c && c.rosterId) || (key && window.ROSTER_IDS && window.ROSTER_IDS[key]) || null; }
 function syncCustBtn(c){ const b=document.getElementById('custBtn'); if(!b||!c) return; const st=STAGE_META[custStage(c)];
-  b.innerHTML=`<span class="cust-nm">${rosterIdOf(c) || c.name}</span><span class="cust-stage" style="background:${st.col}1f;color:${st.col}">${st.label}</span>`; }
+  b.innerHTML=`<span class="cust-nm">${rosterIdOf(c) || c.name || 'No name yet'}</span><span class="cust-stage" style="background:${st.col}1f;color:${st.col}">${st.label}</span>`; }
 function selectCustomer(id){
   const c=CUSTOMERS[id]; if(!c) return;
   currentCustomer=c; syncCustBtn(c);
