@@ -130,7 +130,7 @@
         finish:g.getAttr('finish'), grade:g.getAttr('grade'), brands:g.getAttr('brands')||{}, made:g.getAttr('made')||undefined,   // made: sizes made to measure
         mount:g.getAttr('mountFt')!=null ? g.getAttr('mountFt') : undefined, internals:g.getAttr('internals')||undefined,   // a curtain's own height at its window; a wardrobe's internals (js/hl_complete.js)
         inserts:g.getAttr('inserts')||undefined,                                         // its glass or mirror inserts, priced on it (js/kitchen_styles.js)
-        glass:g.getAttr('glass')||undefined,
+        glass:g.getAttr('glass')||undefined, frame:g.getAttr('frame')||undefined,      // a glass unit's frame metal (js/kitchen_build.js)
         feature:g.getAttr('feature')||undefined,                                         // a TV feature wall's piece: its look and metal, for the 3D (js/living_themes.js feature)                                             // a glass unit's glass shade, clear, tinted or fluted (js/rules_complete.js glassLooks)
         sides:g.getAttr('sides')||undefined,                                             // the side panels at its open ends, priced on it (js/hl_complete.js)
         hand:g.getAttr('hand')||undefined,                                               // a single door hinged on the other side: its model mirrored (js/kitchen_kit.js)
@@ -140,7 +140,8 @@
       rugs:layer.find('.rug').map(g=>({ x:F(g.x()), y:F(g.y()), rot:g.rotation()||0, wft:g.getAttr('wft'), dft:g.getAttr('dft'), col:g.getAttr('rugCol') })),
       addBack:(window.SC_ADDBACK||[]).length ? JSON.parse(JSON.stringify(SC_ADDBACK)) : undefined,   // units the budget fit took out, to add back (js/budget_fit.js)
       priced:window.SCKeep ? SCKeep.record() : undefined,                               // the release it was first priced on, its policy and service lines (js/kept_prices.js)
-      roomChoices:window.SCLayouts ? SCLayouts.dump() : undefined };                    // the layout chosen for each room, by its id (js/room_layouts.js)
+      roomChoices:window.SCLayouts ? SCLayouts.dump() : undefined,                     // the layout chosen for each room, by its id (js/room_layouts.js)
+      panels:window.SCPanels ? SCPanels.dump() : (window.SC_PANELS_KEEP || undefined) }; // wall panels drawn by hand, each with its estimate (js/panel_draw.js); kept where it isn't loaded
     if(window.SC_UNDRAWN){ design.modules=design.modules.concat(SC_UNDRAWN.modules); design.skus=design.skus.concat(SC_UNDRAWN.skus); }   // never dropped by a save
     const c=currentCustomer || {}, builtin=!!(window.CUSTOMERS && CUSTOMERS[c.__key || ''] && !c.__made);
     const qt=layer.find('.modular').length && typeof quoteTotals==='function' ? quoteTotals() : {};
@@ -177,6 +178,10 @@
   function setBudget(n){ const bi=document.getElementById('budgetInput'); if(bi && n) bi.value=Math.round(n).toLocaleString('en-IN'); }
   const budgetOf=q=>(q && q.budget && q.budget!==q.listCore) ? q.budget : null;   // no budget set: the quote landed on its own list price
   let savedSig=null;                                    // the state on the canvas when it was last saved or opened
+  // a test project (PD, 11 Dec 2026: "a clean testing canvas where even without a customer ID I should be able to start,
+  // test and save a project"): its own TEST- ID, made by the front door (js/front_door.js), on a test plan or a plan of
+  // its own; saved and opened again like any home, never a customer, never sent, and never teaching the plan library
+  const isTest=()=>/^TEST-/i.test(String(SC_PROJECT.tempId||''));
   async function saveCurrent(opt){
     opt=opt||{};
     if(!layer.find('.room').length){ if(!opt.quiet) toast('Nothing to save yet: the plan is empty.'); return null; }
@@ -184,7 +189,7 @@
     const rec=snapshot(), sig=sigOf(rec), r=await putHome(rec, opt.keepalive);
     if(r && r.ok && r.practice){ savedSig=sig; if(opt.quiet) savedMark(); else toast('Saved: your practice home, in this browser only.'); }
     else if(r && r.ok && r.check){ savedSig=sig; if(!opt.quiet) toast('Not saved: a test plan being checked is never saved. Close the check to go back to your homes.'); }
-    else if(r && r.ok){ savedSig=sig; SC_PROJECT.libraryId=r.id; if(window.PlanLib) setTimeout(async()=>{ try{ await PlanLib.learn(rec); }catch(e){ console.warn('learn', e); } }, 0);   /* after the saved message, so what was learned is said last */
+    else if(r && r.ok){ savedSig=sig; SC_PROJECT.libraryId=r.id; if(window.PlanLib && !isTest()) setTimeout(async()=>{ try{ await PlanLib.learn(rec); }catch(e){ console.warn('learn', e); } }, 0);   /* after the saved message, so what was learned is said last */
       if(opt.quiet) savedMark(); else toast(`Saved to Homes done${r.local?' (on this browser: restart serve-spacecraft.py for the shared library)':''}: ${esc(rec.summary.name)}${r.saves>1?`, save ${r.saves}`:''}.`); }
     else if(r && r.conflict){ if(!conflictSaid){ conflictSaid=true; toast(`Not saved: ${esc(r.savedByName || r.savedBy || 'someone')} saved this home at ${esc(String(r.savedAt||'').slice(11,16))} after you opened it. Open it again from Homes to see their changes; your edits since then stay only on this screen.`, 12000); } }
     else if(!opt.quiet) toast('Could not save this home.');
@@ -230,7 +235,21 @@
   // drawn, and written back on every save, so opening the home never loses it; the lock refuses while it is there
   window.SC_UNDRAWN={ modules:[], skus:[] };
   // opt.fresh: a design laid into a home that was not its own (made ahead, an idea, another home's): today's prices
-  function rebuildDesign(rec, opt){
+  // a design laid unit by unit refreshes the side panel and the summary once, at the end (11 Dec 2026: opening a home froze
+  // the page for seconds, each unit added working out the selected unit's alternatives and the whole summary again)
+  let quietDepth=0;
+  function quietly(f){
+    if(quietDepth++) { try{ return f(); } finally{ quietDepth--; } }
+    const rp=window.renderProps, us=window.updateSummary, noop=function(){};
+    window.renderProps=noop; window.updateSummary=noop;
+    try{ return f(); }
+    finally{ quietDepth--; window.renderProps=rp; window.updateSummary=us;
+      try{ if(typeof us==='function') us(); }catch(e){ console.warn('updateSummary', e); }
+      try{ if(typeof rp==='function') rp(); }catch(e){ console.warn('renderProps', e); } }
+  }
+  window.SC_QUIETLY=quietly;
+  function rebuildDesign(rec, opt){ return quietly(()=>rebuildDesignNow(rec, opt)); }
+  function rebuildDesignNow(rec, opt){
     const d=rec.design || {};
     if(window.SCKeep) SCKeep.begin(opt && opt.fresh ? null : d);                       // a saved design keeps the prices it was quoted at (PD, 22 Oct 2026)
     window.SC_ADDBACK=JSON.parse(JSON.stringify(d.addBack||[]));                      // what its budget fit took out, still to add back
@@ -244,7 +263,7 @@
     if(SC_UNDRAWN.modules.length || SC_UNDRAWN.skus.length){ const n=SC_UNDRAWN.modules.length+SC_UNDRAWN.skus.length, ids=[...new Set(SC_UNDRAWN.modules.map(m=>m.t).concat(SC_UNDRAWN.skus.map(s=>s.id)))];
       setTimeout(()=>toast(`${n} item${n>1?'s':''} in this home ${n>1?'are':'is'} not in the catalogue any more (${esc(ids.join(', '))}): kept with the home but not drawn. Put the units it needs back by hand; the quotation can't be locked until then.`, 9000), 600); }
     (d.modules||[]).forEach(m=>{ if(!MODULES[m.t]) return; addModule(m.t); const g=layer.find('.modular').slice(-1)[0];
-      g.setAttrs({ uid:m.uid||g.getAttr('uid'), wft:m.wft, dft:m.dft, hft:m.hft, finish:m.finish, grade:m.grade, brands:m.brands||{}, made:m.made||null, mountFt:m.mount!=null ? m.mount : undefined, internals:m.internals||null, sides:m.sides||null, glass:m.glass||null, feature:m.feature||null, hand:m.hand||null });
+      g.setAttrs({ uid:m.uid||g.getAttr('uid'), wft:m.wft, dft:m.dft, hft:m.hft, finish:m.finish, grade:m.grade, brands:m.brands||{}, made:m.made||null, mountFt:m.mount!=null ? m.mount : undefined, internals:m.internals||null, sides:m.sides||null, glass:m.glass||null, frame:m.frame||null, feature:m.feature||null, hand:m.hand||null });
       g.offsetX(m.wft*FT/2); g.offsetY(m.dft*FT/2); g.position({ x:m.x*FT, y:m.y*FT }); g.rotation(m.rot||0);
       if(window.HL_SETTLE) HL_SETTLE(g);                                                        // sizes not made to measure: the catalogue's
       redrawModule(g); repriceModule(g); });
@@ -262,6 +281,7 @@
     (d.rugs||[]).forEach(u=>{ const x=u.x*FT, y=u.y*FT;
       const room=layer.find('.room').find(r=>x>=r.x() && x<=r.x()+r.width() && y>=r.y() && y<=r.y()+r.height()); if(!room) return;
       addRugIn(room, (x-room.x())/room.width(), (y-room.y())/room.height(), u.wft, u.dft, u.col, u.rot); });
+    window.SC_PANELS_KEEP=d.panels || null; if(window.SCPanels) SCPanels.load(d.panels, { fresh:!!(opt && opt.fresh) });   // wall panels drawn by hand, at their kept estimates (js/panel_draw.js)
     layer.find('.rug').forEach(g=>g.moveToBottom()); layer.find('.room').forEach(r=>r.moveToBottom());
     if(typeof restackFloor==='function') restackFloor();
     // the Space plan box: the plan's own space reading, with the notes the design was made with
@@ -551,18 +571,35 @@
   }
   // the deployed build has no Homebook to look an ID up in: a customer ID nobody has used yet starts a new home under it
   // (the customer's ID is the home's own, so typing it again opens it); its plan is traced or taken from Homes
-  function startForId(id){
-    startClean({ name:id });                                                               // no brief yet: the baseline (js/brain.js), its budget by the plan's bedrooms
+  function startForId(id, keep){
+    startClean({ name:id, keep:!!keep });                                                               // no brief yet: the baseline (js/brain.js), its budget by the plan's bedrooms
     const key=slug(id); if(currentCustomer) Object.assign(currentCustomer, { id, customerId:id });
     window.SC_HOME=Object.assign({}, window.SC_HOME||{}, { id:key, name:id });
     Object.assign(SC_PROJECT, { key, source:'clean', customerId:id });
-    toast(`A new home for <b>${esc(id)}</b>. It saves as you work.`, 5000);           // the canvas says how to get its plan (paintEmpty)
+    if(!keep) toast(`A new home for <b>${esc(id)}</b>. It saves as you work.`, 5000);           // the canvas says how to get its plan (paintEmpty)
+  }
+  // a home with no project (PD, 11 Dec 2026: "disconnect it from the need to have to assign it to a project ... It could
+  // either be that it has a project or it doesn't have a project. It's okay"): made for you the moment work starts with
+  // nothing open (a plan uploaded or drawn, a plan done before, Design reveal or the brief on a plan on the canvas), as a
+  // test project is (TEST-, the date and time: saved as you work, never sent, never teaching the plan library). keep: the
+  // plan on the canvas stays, the home made round it. Returns its ID.
+  let looseKey=null;
+  const looseId=()=>{ const d=new Date(), p=n=>String(n).padStart(2,'0'); return `TEST-${p(d.getDate())}${['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'][d.getMonth()]}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
+  function looseHome(keep){
+    if(currentCustomer && SC_PROJECT.source!=='none') return SC_PROJECT.tempId || SC_PROJECT.customerId || null;
+    const id=looseId(); startForId(id, keep); SC_PROJECT.tempId=id; keepOpen(id); looseKey=SC_PROJECT.key;   // started blank or on a plan: no "first, its plan" card over it
+    if(window.SC_HOME) window.SC_HOME.name='A home, no project';
+    if(currentCustomer) currentCustomer.name='A home, no project';
+    const b=document.getElementById('custBtn'); if(b) b.innerHTML=`<span class="cust-nm">${esc(id)}</span>`;
+    const tag=document.querySelector('.ed-top .tag'); if(tag){ tag.textContent='No project'; tag.title='Saved as you work; give it a customer\'s ID from Start'; }
+    toast(`No project needed: this home is <b>${esc(id)}</b>, saved as you work. Give it a customer's ID any time from Start.`, 6000);
+    return id;
   }
   function startClean(form){
     const name=(form.name||'').trim() || 'New project', budget=Math.round(parseFloat(form.budget||'0')*1e5) || 0;
     const persona = budget>=2500000 ? { visionary:0.5, analyst:0.3, sprinter:0.2 } : budget>=1500000 ? { analyst:0.45, visionary:0.25, sprinter:0.3 }
                   : budget>=1000000 ? { analyst:0.4, saver:0.4, sprinter:0.2 } : { saver:0.6, analyst:0.3, sprinter:0.1 };
-    const id='NEW-'+Date.now().toString(36).toUpperCase();
+    const id='NEW-'+Date.now().toString(36).toUpperCase(), keep=!!form.keep;
     const c={ id, name, designer:'', rm:'', stage:budget ? 'visit' : 'sales',
       salesforce:{ meeting:'', intent:budget ? `New project, budget ${lakh(budget)}` : 'New project: add the budget to design it', config:form.bhk||'', area:null, project:form.society||'', city:form.city||'' },
       salesCall:{ by:'', budget:budget ? lakh(budget) : 'not set', occupants:'', notes:'' } };
@@ -571,13 +608,13 @@
       purpose:{ head:`${name.split(' ')[0]}'s home`, lead:'A new project started clean in SpaceCraft.', points:[] }, narrate:{},
       brief:{ Budget:[`${lakh(budget)} (what the customer pays)`], Style:['Not captured yet'] } });
     const key=registerCustomer(c);
-    clearCanvas();
+    if(!keep) clearCanvas();
     window.SC_HOME={ id:slug('new-'+name+'-'+id), name:[form.bhk, form.society].filter(Boolean).join(' at ') || name, line:[form.society, form.city].filter(Boolean).join(', ') };
-    Object.assign(SC_PROJECT, { key:slug('new-'+name+'-'+id), source:'clean', rosterId:null, libraryId:null });
+    Object.assign(SC_PROJECT, { key:slug('new-'+name+'-'+id), source:'clean', rosterId:null, libraryId:null, tempId:null });
     selectCustomer(key);
     document.dispatchEvent(new CustomEvent('sc:home', { detail:window.SC_HOME }));
     closeHub();
-    toast('A clean start: trace a plan (Plan), draw rooms (Room), or use a plan from Homes.', 7000);
+    if(!keep) toast('A clean start: trace a plan (Plan), draw rooms (Room), or use a plan from Homes.', 7000);
   }
 
   /* ---------------- the hub: start, search, analytics ---------------- */
@@ -770,7 +807,8 @@
     if(home){ await openHome(home.id); return { ok:true }; }
     const t=tempHomes().find(x=>x.id.toLowerCase()===low); if(t){ await openTemp(t); return { ok:true }; }
     const test=!HB_OFF && rosterTests().find(x=>x.id.toLowerCase()===low && x.c); if(test){ await openRosterTest(test); return { ok:true }; }
-    if(/^new-/i.test(id)){ startForId(id); return { ok:true }; }                               // a new customer's ID made here (js/front_door.js): a new home, Homebook or not
+    if(/^new-/i.test(id)){ startForId(id); return { ok:true }; }
+    if(/^test-/i.test(id)){ startForId(id); SC_PROJECT.tempId=id.toUpperCase(); return { ok:true }; }                 // a test project on a plan of its own (js/front_door.js)                               // a new customer's ID made here (js/front_door.js): a new home, Homebook or not
     if(HB_OFF){ startForId(id); return { ok:true }; }                                      // deployed: a new ID is a new home
     let rows=null;
     try{ rows=await rosterAll(); }catch(e){ return { ok:false, reason:`No home here has that ID, and Homebook isn't running to look it up (OMS Alterego, oms-console/server: <b>npm run sandbox</b>).` }; }
@@ -817,6 +855,7 @@
       document.dispatchEvent(new CustomEvent('sc:home', { detail:window.SC_HOME }));
     } finally { opening=false; }
     savedSig=null; closeHub(); changed();
+    if(t.blank){ toast(`<b>${esc(t.id)}</b>: a test project on ${esc(t.plan && t.plan.name || t.name)}, no customer. Press Design reveal to design it on the catalogue picked; it saves as you work (Homes, or type its ID).`, 9000); return; }
     await firstDesign(`${esc(t.id)}: ${esc(t.name)}, a temporary home with a starting budget of ${lakh(budget)}; it opens as you leave it.`, `${esc(t.id)}: ${esc(t.name)}, a temporary home with a starting budget of ${lakh(budget)}. Design reveal designs it; it opens as you leave it.`);
   }
   // a fresh home on a final plan is never left blank (js/ahead.js; PD, 21 Oct 2026): its first design is laid at once,
@@ -1065,7 +1104,7 @@
       // a practice home saved by name, put back as the practice home and opened (js/practice.js)
       put:rec=>practicePut(Object.assign(JSON.parse(JSON.stringify(rec)), { id:practiceId() })),
       open:async()=>{ await meReady(); const own=practiceGet(practiceId()); if(!own || !((own.plan||{}).rooms||[]).length) return { ok:false, reason:'No practice home to open.' }; await openHome(own.id); return { ok:true }; } },
-    openCheck, checking, tempCustomer, tempFor, openTemp, rosterTests };
+    openCheck, checking, tempCustomer, tempFor, openTemp, rosterTests, isTest };
 
   /* ---------------- no home open ---------------- */
   // a session starts with no plan on the canvas and no customer: it opens a home by its ID. ?start=sample keeps the
@@ -1074,6 +1113,7 @@
     if(window.SCLock) SCLock.clear();
     if(window.PlanTrace && PlanTrace.clearPlan) PlanTrace.clearPlan();
     if(window.SpaceRules && SpaceRules.setNotes) SpaceRules.setNotes([]);
+    if(window.PlanStage) PlanStage.setDraft('none');                                       // nothing on the canvas: rooms can be drawn at once
     window.SC_HOME=null; window.SC_PLAN_ID=null; if(window.PlanLib) PlanLib.setCurrent(null);
     Object.assign(SC_PROJECT, { key:null, source:'none', rosterId:null, tempId:null, libraryId:null });
     currentCustomer=null; currentParams=null;
@@ -1085,9 +1125,10 @@
   }
   // the canvas with nothing on it says how to start: no home open, or a home open with no plan yet (21 Oct 2026: a new
   // home was a blank grid and a toast; now the three ways to its plan, and what comes after)
+  let planPending=false;                                                                     // a plan being uploaded or drawn with nothing open: no card over it
   function paintEmpty(){
     const wrap=document.getElementById('stageWrap'); if(!wrap) return; let e=document.getElementById('scEmpty');
-    const none=!layer.find('.room').length, empty=none && SC_PROJECT.source==='none', noPlan=none && !empty && !!currentCustomer;
+    const none=!layer.find('.room').length, empty=none && SC_PROJECT.source==='none' && !planPending, noPlan=none && !empty && !!currentCustomer && SC_PROJECT.key!==looseKey;
     if(e && e.dataset.kind!==(empty ? 'home' : noPlan ? 'plan' : '')){ e.remove(); e=null; }
     if(!empty && !noPlan) return;
     if(noPlan){ if(e) return; e=document.createElement('div'); e.id='scEmpty'; e.dataset.kind='plan'; wrap.appendChild(e);
@@ -1106,23 +1147,47 @@
         else if(g==='library') openHub('search');
         else if(g==='draw'){ if(typeof setTool==='function') setTool('room'); e.remove(); toast('Drag on the canvas to draw a room; name and type it in the panel on the right. Then add doors and windows.', 7000); } });
       return; }
+    // nothing open: two ways to start (PD, 11 Dec 2026: "Either you start with a plan ... or you start blank. That's it"),
+    // each one click; a saved home or a customer's ID is a quiet link under them (the front door, js/front_door.js)
     if(!e){ e=document.createElement('div'); e.id='scEmpty'; e.dataset.kind='home'; wrap.appendChild(e);
       e.style.cssText='position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:4';
-      e.innerHTML=`<div style="pointer-events:auto;text-align:center;font:600 13px Lato,Inter,Arial;color:#646363;background:#fff;border:1px solid #e3e6ec;border-radius:14px;padding:22px 26px;box-shadow:0 10px 30px -18px rgba(20,30,60,.5)">
-        <div style="font:900 16px Lato,Arial;color:#284180;margin-bottom:6px">Nothing open yet</div>A customer's home, a new floor plan or a test plan: Start talks you through it.<br>
-        <button style="margin-top:12px;border:none;border-radius:9px;padding:9px 18px;background:#284180;color:#fff;font:800 13px Lato,Arial;cursor:pointer">Start</button>
-        <button data-go="practice" style="margin:12px 0 0 6px;border:1px dashed #E71C24;border-radius:9px;padding:8px 14px;background:#fff8f7;color:#E71C24;font:800 13px Lato,Arial;cursor:pointer" title="A ready plan and brief, with a guided tour">Practice home</button></div>`;
-      e.querySelector('button').onclick=()=>openHub('start'); e.querySelector('[data-go="practice"]').onclick=()=>openById('practice'); }
+      const big=(g, icon, t, d)=>`<button data-go="${g}" class="sc-start-opt" style="display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;border:1.5px solid #e3e6ec;background:#fff;border-radius:16px;padding:22px 22px 20px;cursor:pointer;font:600 13px Lato,Inter,Arial;color:#646363;line-height:1.45;transition:border-color .15s,box-shadow .15s">
+          <span style="font-size:26px;line-height:1">${icon}</span><b style="font:900 17px Lato,Arial;color:#284180">${t}</b><span>${d}</span></button>`;
+      e.innerHTML=`<style>#scEmpty .sc-start-opt:hover{border-color:#284180;box-shadow:0 10px 28px -18px rgba(40,65,128,.6)} #scEmpty.sc-drop .sc-start-opt[data-go=plan]{border-color:#284180;border-style:dashed}</style>
+        <div style="pointer-events:auto;width:min(600px,calc(100% - 32px));text-align:center;font:600 13px Lato,Inter,Arial;color:#646363">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+          ${big('plan', '&#128196;', 'Start with a floor plan', 'Pick or drop a brochure page, a PDF or a photo of the drawing. Claude reads the rooms.')}
+          ${big('blank', '&#9634;', 'Start blank', 'An empty canvas: draw the rooms, then add doors and windows.')}</div>
+        <input type="file" accept="image/*,application/pdf" data-file hidden>
+        <div style="margin-top:14px;font-size:12px">No project needed: it saves as you work. <button data-go="open" style="border:none;background:none;padding:0;font:800 12px Lato,Arial;color:#284180;cursor:pointer;text-decoration:underline">Open a saved home</button></div></div>`;
+      const file=e.querySelector('[data-file]');
+      const withPlan=f=>{ if(!f) return; e.remove(); looseHome(false); planPending=false;
+        if(window.PlanTrace && PlanTrace.openWith) PlanTrace.openWith(f); else { const t=document.getElementById('planTool'); if(t) t.click(); } };
+      file.onchange=()=>withPlan(file.files[0]);
+      e.addEventListener('click', ev=>{ const b=ev.target.closest('[data-go]'); if(!b) return; const g=b.dataset.go;
+        if(g==='open') return openHub('start');
+        if(g==='plan') return file.click();
+        if(g==='blank'){ e.remove(); looseHome(false); if(typeof setTool==='function') setTool('room');
+          toast('Drag on the canvas to draw a room; name and type it on the right. Then add doors and windows.', 7000); } });
+      const card=e.firstElementChild.nextElementSibling;
+      card.ondragover=ev=>{ ev.preventDefault(); e.classList.add('sc-drop'); }; card.ondragleave=()=>e.classList.remove('sc-drop');
+      card.ondrop=ev=>{ ev.preventDefault(); e.classList.remove('sc-drop'); withPlan((ev.dataTransfer.files||[])[0]); }; }
   }
-  document.addEventListener('sc:home', ()=>setTimeout(paintEmpty, 0));
+  document.addEventListener('sc:home', ()=>{ planPending=false; setTimeout(paintEmpty, 0); });
   document.addEventListener('sc:traced', ()=>setTimeout(paintEmpty, 0));
+  const adopt=()=>{ if(SC_PROJECT.source==='none' && layer.find('.room').length && !opening){ planPending=false; looseHome(true); } };
+  document.addEventListener('sc:traced', ()=>setTimeout(adopt, 0));
+  if(typeof stage!=='undefined') stage.on('mouseup.loose touchend.loose', ()=>setTimeout(adopt, 50));
   document.addEventListener('sc:plan', ()=>setTimeout(paintEmpty, 0));
   if(typeof stage!=='undefined') stage.on('mouseup.empty touchend.empty', ()=>setTimeout(paintEmpty, 0));   // a room drawn by hand
   // deployed: the home open stays in the address (?open=<its ID>), so a reload, or Back from the 2D drawings, opens it again
   const keepOpen=id=>{ if(!HB_OFF || !id) return; try{ const u=new URL(location.href); u.searchParams.set('open', id); u.searchParams.delete('home'); history.replaceState(history.state, '', u); }catch(e){} };
   // nothing to design, brief or quote with no home open
   ['designReveal','openBrief','fitToBudget','resetPremium','openQuote'].forEach(fn=>{ const f=window[fn]; if(typeof f!=='function') return;
-    window[fn]=function(){ if(!currentCustomer){ toast('No home open: open a customer\'s home by its ID first (the customer button, top bar).'); openHub('start'); return; } return f.apply(this, arguments); }; });
+    window[fn]=function(){ if(!currentCustomer || SC_PROJECT.source==='none'){
+      if(!layer.find('.room').length){ toast('First a floor plan: upload one, use a plan done before, or draw the rooms.', 6000); paintEmpty(); return; }
+      looseHome(true); }
+      return f.apply(this, arguments); }; });
   // the space rules (sizes, walkways, small homes) and the kitchen planner run on the HomeLane catalogue only: a page
   // without it (it didn't load, or ?catalogue=demo) lays the old demo kit, rule-free, so it never designs or saves a home
   const demoKit=()=>!window.HL_MODE, demoAsked=/[?&]catalogue=demo\b/.test(location.search);
@@ -1138,5 +1203,5 @@
   if(params.get('planedit')) noHome();                                                       // a test plan's plan on its own (js/plan_edit.js opens it)
   else if(startId) later(()=>openHome(startId), 300);
   else if(reopen){ noHome(); later(()=>openById(reopen), 300); }
-  else if(params.get('start')!=='sample'){ noHome(); if(location.hash!=='#testplans') later(()=>openHub('start'), 150); }
+  else if(params.get('start')!=='sample'){ noHome(); }   // the canvas's two choices are the start (PD, 11 Dec 2026)
 })();

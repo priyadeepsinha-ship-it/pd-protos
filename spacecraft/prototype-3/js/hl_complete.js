@@ -216,11 +216,11 @@
     const led=new THREE.MeshBasicMaterial({ color:0xffd9a8, toneMapped:false });
     const down=new THREE.MeshBasicMaterial({ color:0xfff6e6, toneMapped:false, side:THREE.DoubleSide });
     const cv=document.createElement('canvas'); cv.width=8; cv.height=128; const x=cv.getContext('2d'), gr=x.createLinearGradient(0, 0, 0, 128);
-    gr.addColorStop(0, 'rgba(255,164,82,0.88)'); gr.addColorStop(0.45, 'rgba(255,182,110,0.48)'); gr.addColorStop(1, 'rgba(255,196,132,0.12)'); x.fillStyle=gr; x.fillRect(0, 0, 8, 128);
+    gr.addColorStop(0, 'rgba(255,214,168,0.7)'); gr.addColorStop(0.45, 'rgba(255,222,184,0.32)'); gr.addColorStop(1, 'rgba(255,228,196,0.06)');   // a warm white (3000 K), not orange (PD, 11 Dec 2026: the cove read harsh orange) x.fillStyle=gr; x.fillRect(0, 0, 8, 128);
     const tex=new THREE.CanvasTexture(cv); tex.encoding=THREE.sRGBEncoding;
     const glow=new THREE.MeshBasicMaterial({ map:tex, transparent:true, depthWrite:false, side:THREE.DoubleSide, toneMapped:false });   // a warm wash on the slab (added light was lost on a light ceiling)
     const rc=document.createElement('canvas'); rc.width=rc.height=256; const y=rc.getContext('2d'), rg=y.createRadialGradient(128, 128, 0, 128, 128, 128);
-    rg.addColorStop(0, 'rgba(255,200,140,0)'); rg.addColorStop(0.55, 'rgba(255,196,130,0.08)'); rg.addColorStop(0.88, 'rgba(255,176,96,0.72)'); rg.addColorStop(1, 'rgba(255,176,96,0)'); y.fillStyle=rg; y.fillRect(0, 0, 256, 256);
+    rg.addColorStop(0, 'rgba(255,214,168,0)'); rg.addColorStop(0.55, 'rgba(255,218,176,0.06)'); rg.addColorStop(0.88, 'rgba(255,212,164,0.55)'); rg.addColorStop(1, 'rgba(255,212,164,0)'); y.fillStyle=rg; y.fillRect(0, 0, 256, 256);
     const rtex=new THREE.CanvasTexture(rc); rtex.encoding=THREE.sRGBEncoding;
     const halo=new THREE.MeshBasicMaterial({ map:rtex, transparent:true, depthWrite:false, side:THREE.DoubleSide, toneMapped:false });
     const face=new THREE.MeshStandardMaterial({ color:0xe2ddd3, roughness:0.95, side:THREE.DoubleSide }); face.envMapIntensity=0.5;   // a fascia reads as an edge
@@ -623,7 +623,9 @@
   const firstOf = role => lineOf(((window.HL_ROLE||{})[role]||[]).map(x=>MODULES[x]).find(lineOf));
   // the filler whose line prices a unit's side panels: its own, for a wardrobe filler
   const zoneOf = d => { const h=d.hl||{}, r=h.role||'', gr=h.group||'';
-    if(isWardFill(d)) return lineOf(d);
+    // its own line, else its role's, else a wardrobe filler's: a sliding filler sent with no sizes (INSWF) still prices the
+    // panel it takes at a run's open end (case 12; 11 Dec 2026, Aston C1's Bedroom 2 sliding across its wall)
+    if(isWardFill(d)) return lineOf(d) || firstOf(h.role) || firstOf('wardrobeFiller');
     return (gr==='Wardrobe' && /Sliding/.test(r) && firstOf('slidingFiller')) || (gr==='Wall' && /^(k|gola)/.test(r) && firstOf('kWallFiller'))
       || (/^gola/.test(r) && firstOf('golaFiller')) || (/^(Base|Tall)$/.test(gr) && /^k/.test(r) && firstOf('kFiller')) || firstOf('wardrobeFiller'); };
   // the panel it takes at one open end, as the cut list cuts it ({ part, L, W } mm), by its type and size
@@ -703,8 +705,50 @@
     const G=buildModule3DOwn(def, L, D, H, fk, grade, rec);
     // the chimney left open, its duct uncovered (PD, 6 Dec 2026: "the chimney should be left completely open"); coverDuct kept for a later choice
     if(def && def.d2==='chimney' && G && window.SC_CHIMNEY_COVER) try{ coverDuct(G, def, L, rec, D); }catch(e){ console.warn('[hl] chimney cover', e); }
+    else if(def && def.d2==='chimney' && G) try{ chimneyWhole(G, def, L, rec); }catch(e){ console.warn('[hl] chimney whole', e); }
     return G;
   };
+  // the chimney as it is fitted, in every 3D view (PD, 11 Dec 2026: "The chimney is not complete as we had already designed
+  // ... that coming through from the backend is very, very critical"; drawn first in the look, js/style3d.js, 10 to 11 Dec):
+  //  - its underside on the wall units' bottom line beside it or above it, never below ("It starts above or at the same
+  //    height as the wall cabinet ... Not below it. Unless it is one of those slanting ones"), and 100 mm over that line
+  //    where the gap between the wall units takes the hood ("Shouldn't the height of the chimney be above the units"), but
+  //    never more than 750 mm over the hob (the top of the 650 to 750 mm the makers ask for over a gas hob)
+  //  - its stack whole to the ceiling (a false ceiling's underside where there is one), or to a loft over it, carried up
+  //    from the stub its model has, in the stub's own finish (a hood with no stub gets the makers' 280 by 240 mm cover)
+  // Drawn: the chimney's place in the plan, its price and the BOM keep their own.
+  function chimneyWhole(G, def, L, rec){
+    const MM=304.8, mm=v=>v/MM, node=rec && rec.node; G.updateMatrixWorld(true);
+    const parts=[]; G.traverse(o=>{ if(o.isMesh && o.visible!==false) parts.push({ o, b:new THREE.Box3().setFromObject(o) }); }); if(!parts.length) return;
+    const bb=new THREE.Box3(); parts.forEach(q=>bb.union(q.b)); const W=bb.max.x-bb.min.x, bottom=bb.min.y, slant=/inclin|angul|filterless|auto ?clean/i.test(String(def.n||''));
+    let wl=null, lo=-Infinity, hi=Infinity, hob=null, cap=null;
+    const WH=(typeof WALL_H!=='undefined' ? WALL_H : 9), F=(typeof FT!=='undefined' ? FT : 26);
+    if(node && typeof layer!=='undefined' && typeof roomOf==='function'){
+      const room=roomOf(node), r=node.rotation(), c=Math.cos(r*Math.PI/180), s=Math.sin(r*Math.PI/180), half=(L||def.wFt||W)/2;
+      layer.find('.modular').forEach(g=>{ const d=defOf(g); if(!d || !d.hl || g===node || roomOf(g)!==room || Math.round(g.rotation())!==Math.round(r)) return;
+        const along=((g.x()-node.x())*c+(g.y()-node.y())*s)/F, gw=(g.getAttr('wft')||d.wFt||0)/2;
+        // over it: a loft (or its base board) the stack stops under
+        if(Math.abs(along)<gw+half-0.05 && /^loft/.test(d.hl.role||'') && (!d.closureOf || /^loftBase/.test(d.hl.role||''))) cap=Math.min(cap==null ? WH : cap, d.mountFt||WH);
+        if(d.hl.group==='Wall' && !/^loft/.test(d.hl.role||'') && !d.closureOf && Math.abs(along)<half+gw+1){
+          wl=wl==null ? (d.mountFt||0) : Math.min(wl, d.mountFt||0);
+          if(along<0) lo=Math.max(lo, along+gw); else hi=Math.min(hi, along-gw); }
+        // the hob under it: the counter's top
+        if(d.d2==='hlslab' && Math.abs(along)<gw){ const t=(window.HL_TOP_UNDER ? HL_TOP_UNDER({ modType:g.getAttr('modType'), cx:g.x()/F, cy:g.y()/F, rot:g.rotation(), wft:g.getAttr('wft'), node:g }) : null);
+          hob=(t!=null ? t : (d.baseFt||0))+(d.heightFt||0); } });
+    }
+    // a slanting hood too: never under the wall units' line (PD, 11 Dec 2026, on an inclined hood drawn 24 mm under it: "the
+    // chimney is still coming below the wall cabinet and not above"); 100 mm over it where the gap takes it, never over 750 mm above the hob
+    let y0=bottom; if(wl!=null){ y0=Math.max(bottom, wl); if(hi-lo>=W-mm(10)) y0=Math.max(y0, Math.min(wl+mm(100), hob!=null ? hob+mm(750) : Infinity)); }
+    const lift=y0-bottom; if(lift>0.001){ G.children.forEach(o=>{ o.position.y+=lift; }); parts.forEach(q=>q.b.translate(new THREE.Vector3(0, lift, 0))); }
+    const ceil=node && window.HL_CEILING_AT ? HL_CEILING_AT(node.x()/F, node.y()/F, WH) : WH, yc=Math.min(ceil, cap==null ? WH : cap)-0.003;
+    const tp=Math.max(...parts.map(q=>q.b.max.y)), stub=parts.filter(q=>q.b.max.y>tp-0.03), sb=new THREE.Box3(); stub.forEach(q=>sb.union(q.b));
+    G.userData.chimney={ lift:Math.round(lift*MM), overLine:wl!=null ? Math.round((y0-wl)*MM) : null, overHob:hob!=null ? Math.round((y0-hob)*MM) : null, stack:0 };
+    if(yc-tp<mm(60)) return;
+    const narrow=sb.max.x-sb.min.x<0.7*W, m0=(narrow ? stub[0] : parts.slice().sort((p, q)=>(q.b.max.x-q.b.min.x)-(p.b.max.x-p.b.min.x))[0]).o.material, m=Array.isArray(m0) ? m0[0] : m0;
+    const x0=narrow ? sb.min.x : (bb.min.x+bb.max.x)/2-mm(140), x1=narrow ? sb.max.x : (bb.min.x+bb.max.x)/2+mm(140), z0=narrow ? sb.min.z : bb.min.z, z1=narrow ? sb.max.z : bb.min.z+mm(240);
+    const box=new THREE.Mesh(new THREE.BoxGeometry(x1-x0, yc-tp, z1-z0), m); box.position.set((x0+x1)/2, (tp+yc)/2, (z0+z1)/2);
+    box.castShadow=box.receiveShadow=true; box.userData.stackWhole=true; G.add(box); G.userData.chimney.stack=Math.round((yc-tp)*MM);
+  }
   // a chimney's duct boxed in from its hood up to the loft over it (else the ceiling), in the kitchen's wall-unit finish
   // (PD, 17 Oct 2026: the chimney's pipe stood out instead of being covered)
   function coverDuct(G, def, L, rec, D){
@@ -769,7 +813,23 @@
         let rim=null; obj.traverse(o=>{ if(!o.isMesh) return; const q=new THREE.Box3().setFromObject(o), h=q.max.y-q.min.y, a=(q.max.x-q.min.x)*(q.max.z-q.min.z);
           if(h<0.06 && a>=0.7*area && (!rim || q.max.y>rim.max.y)) rim=q; });
         if(rim) obj.position.y-=rim.max.y-(top+1/304.8); }
-      const G=new THREE.Group(); G.add(obj); obj.traverse(o=>{ if(o.isMesh){ o.castShadow=o.receiveShadow=true; } }); return G;
+      const G=new THREE.Group(); G.add(obj); obj.traverse(o=>{ if(o.isMesh){ o.castShadow=o.receiveShadow=true; } });
+      // a sink whose store model comes without its tap gets one (PD, 11 Dec 2026: "The sink here doesn't have a tap or
+      // anything"): on the deck behind the bowl, a pillar 300 mm, a gooseneck over the bowl and its lever, as the sink
+      // drawn by the canvas has. A model with something standing 80 mm over the counter has its own
+      if(def.d2==='sink'){ obj.updateMatrixWorld(true); const all=new THREE.Box3().setFromObject(obj), ft=v=>v/304.8;
+        if(all.max.y<top+ft(80)){ let floor=null; obj.traverse(o=>{ if(!o.isMesh) return; const q=new THREE.Box3().setFromObject(o); if(q.max.x-q.min.x>ft(150) && (!floor || q.min.y<floor.min.y)) floor=q; });
+          const chrome=new THREE.MeshStandardMaterial({color:0xe4e7eb, roughness:0.12, metalness:0.95}), y1=Math.max(top, all.max.y); let cx=floor ? (floor.min.x+floor.max.x)/2 : (all.min.x+all.max.x)/2;
+          let hole=null; obj.traverse(o=>{ if(!o.isMesh) return; const q=new THREE.Box3().setFromObject(o); if(q.max.x-q.min.x<ft(70) && q.max.z-q.min.z<ft(70) && q.max.y-q.min.y<ft(6) && q.max.y>=all.max.y-ft(4)) hole=q; });   // the model's tap hole, where it marks one
+          const back=floor ? Math.max(all.min.z+ft(30), floor.min.z-ft(45)) : all.min.z+ft(38), tz=hole ? (hole.min.z+hole.max.z)/2 : Math.min(back, all.min.z+ft(60)), ph=ft(300), r=ft(85);
+          if(hole) cx=(hole.min.x+hole.max.x)/2;
+          const cyl=(rad, h, x, y, z)=>{ const o=new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, h, 28), chrome); o.position.set(x, y, z); o.castShadow=true; G.add(o); return o; };
+          cyl(ft(27), ft(18), cx, y1+ft(9), tz); cyl(ft(15), ph, cx, y1+ft(18)+ph/2, tz);
+          const neck=new THREE.Mesh(new THREE.TorusGeometry(r, ft(14), 16, 40, Math.PI), chrome); neck.rotation.y=Math.PI/2; neck.position.set(cx, y1+ft(18)+ph, tz+r); neck.castShadow=true; G.add(neck);
+          cyl(ft(12), ft(40), cx, y1+ft(18)+ph-ft(20), tz+2*r);
+          const lever=new THREE.Mesh(new THREE.BoxGeometry(ft(60), ft(12), ft(12)), chrome); lever.position.set(cx+ft(45), y1+ft(156), tz); G.add(lever);
+          G.userData.tapAdded=true; } }
+      return G;
     }
     return _build3D(def, L, D, H, fk, grade, rec);
   }

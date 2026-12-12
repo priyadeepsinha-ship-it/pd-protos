@@ -127,7 +127,7 @@
         bom, builtW:hl.w_mm || null, alu:!!(bom && bom.some(l=>l[0]==='Profile' && /^Aluminium/i.test(l[1]))), glassName:glassLine ? glassLine[1] : null,
         stretched:!!((def.toWidth || (window.HL_SIZES && HL_SIZES(def))) && Math.abs(wMm-(def.wFt*MM))>2) || !!(window.HL_SIZES && HL_SIZES(def) && (Math.abs((m.hft||def.heightFt)-def.heightFt)*MM>2 || Math.abs((m.dft||def.depthFt)-def.depthFt)*MM>2)), d2:def.d2, ownTop:hl.own_top || null, basin:hl.basin || null,
         ends:openEndsOf(m, def, mods, rooms, snap.plan && snap.plan.openings), skirting:!!(bom && bom.some(l=>l[4]==='hardware.skirting_m')),
-        sk:hl.skirting || null, skSent:'skirting' in hl, inserts:m.inserts || null });   // the skirting its module stands on (release 59); its priced inserts   // its open ends; whether the catalogue prices it on a skirting
+        sk:hl.skirting || null, skSent:'skirting' in hl, inserts:m.inserts || null, v3:def.v3 || null });   // the skirting its module stands on (release 59); its priced inserts   // its open ends; whether the catalogue prices it on a skirting
       // a vanity closes with its own granite top (SKU Creator's own-top versions): bought out, like the kitchen counter
       if(hl.own_top==='vanity') counters.push({ room, kind:`Vanity top, 20 mm granite${hl.basin ? ', cut out for a counter-mount basin' : ''}`, L:wMm, D:Math.round(def.depthFt*MM), t:20, code:hl.code || null });   // its depth: 40 mm past the shutters, as the unit is stated
       // a wardrobe's internals: the catalogue's fittings in its bays, as kept on it or as the brief plans them (js/hl_complete.js);
@@ -208,6 +208,8 @@
     const eFront=[C.edge.front, C.edge.front, C.edge.front, C.edge.front], eOne=[C.edge.carcass,0,0,0], eFascia=[C.edge.carcass,C.edge.carcass,C.edge.carcass,C.edge.carcass];
     const role=u.role, grp=u.group, name=u.name;
     const extra=(item, qty, unit)=>hw.push({ item, qty, unit:unit||'no', derived:true });
+    // a unit made as SKU Creator V3's (js/v3_units.js): V3's own parts, fronts and hardware at its width
+    if(u.v3 && window.SCV3 && (SCV3.on || SCV3.made)){ const v3hw=SCV3.panels(u, { add, eFront, eOne, BACK }); if(v3hw) return { P, hw:v3hw, f }; }
     // a glass shutter, made in-house. Aluminium: four lengths of 45 mm profile, mitred, each the door's full width or
     // height (the hinge stile drilled for the hinges), and its pane 7 mm under the door each way. Wooden: a frame of the
     // shutter board, its pane in a 10 mm groove (SKU Creator's generator: 70 mm frame [ASSUMED there: no CID states it]).

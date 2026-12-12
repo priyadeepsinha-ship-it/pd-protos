@@ -59,10 +59,13 @@
     const av=(K.getAttr('kitchenWalls')||[]).slice(); if(!av.length) return [];
     const subsets=[]; for(let m=1;m<(1<<av.length);m++) subsets.push(av.filter((s,i)=>m&(1<<i)));
     const run=ws=>ws.reduce((t,s)=>t+sideLen(K, s), 0), seen=new Set(), out=[];
-    const add=ws=>{ const k=ws.slice().sort().join(''); if(seen.has(k)) return; seen.add(k); out.push({ walls:k, shape:shapeOf(ws) }); };
-    const now=laidWalls(K); if(now.length) add(now);
+    const add=(ws, tall)=>{ const k=ws.slice().sort().join(''); if(seen.has(k+(tall||''))) return; seen.add(k+(tall||'')); out.push(Object.assign({ walls:k, shape:shapeOf(ws) }, tall ? { tall } : {})); };
+    // the tall pieces together is the rule; the same walls with the fridge kept apart from the tall units is always the
+    // second choice (PD, 11 Dec 2026: "there should always be a second option to keep them separate"; js/hl_reveal.js)
+    const now=laidWalls(K), cur=choice(K), curTall=cur && cur.tall==='apart' ? 'apart' : null;
+    if(now.length){ add(now, curTall); add(now, curTall ? null : 'apart'); }
     // each shape once or twice, the longest runs first: L, U, parallel, one wall, G
-    ['L','U','parallel','one','G'].forEach(sh=>subsets.filter(ws=>shapeOf(ws)===sh).sort((a,b)=>run(b)-run(a)).slice(0, sh==='L' ? 2 : 1).forEach(add));
+    ['L','U','parallel','one','G'].forEach(sh=>subsets.filter(ws=>shapeOf(ws)===sh).sort((a,b)=>run(b)-run(a)).slice(0, sh==='L' ? 2 : 1).forEach(ws=>add(ws)));
     return out.slice(0, 6);
   }
   function bedChoices(room){
@@ -93,8 +96,12 @@
   const BED_SIDE={ 0:'T', 180:'B', 270:'L', 90:'R' };          // js/editor.js BED_ROT, the other way round
   function nameOf(room, c, rec){ const k=kindOf(room), h=hostOf(room), U=(rec && rec.units)||[], role=u=>(((MODULES[u.t]||{}).hl)||{}).role||'', grp=u=>(((MODULES[u.t]||{}).hl)||{}).group||'';
     if(k==='kitchen'){ const base=U.filter(u=>{ const d=MODULES[u.t]||{}; return d.d2==='hl' && !(d.mountFt>0) && !d.closureOf && !/tall/i.test(grp(u)); });
-      const sh=shapeOf(base.map(u=>sideOfRot(u.rot))) || (c && c.shape), tall=U.some(u=>/tall/i.test(grp(u)));
-      return (SHAPE_NAME[sh] || 'Kitchen')+(tall ? ', with a tall unit' : ''); }
+      const sh=shapeOf(base.map(u=>sideOfRot(u.rot))) || (c && c.shape), talls=U.filter(u=>/tall/i.test(grp(u))), tall=talls.length;
+      // the fridge beside a tall unit on the same wall (their sides within 150 mm), or not
+      const fr=((rec && rec.pieces)||[]).find(p=>p.fridgeBay), S=fr && typeof SKUS!=='undefined' && SKUS[fr.id];
+      const by=fr && S && talls.some(u=>{ const hz=sideOfRot(u.rot)==='T' || sideOfRot(u.rot)==='B';     // (both centred; along the tall unit's wall)
+        const along=Math.abs(hz ? u.x-fr.x : u.y-fr.y), across=Math.abs(hz ? u.y-fr.y : u.x-fr.x); return across<1.5 && along <= (u.wft||1)/2 + (S.w||2)/2 + 0.5; });
+      return (SHAPE_NAME[sh] || 'Kitchen')+(!tall ? '' : !fr ? ', with a tall unit' : by ? ', the fridge beside the tall units' : ', the fridge apart from the tall units'); }
     if(k==='bed'){ const bed=((rec && rec.pieces)||[]).find(p=>window.isBedSku && isBedSku(p.id)), w=U.find(u=>/^wardrobe/.test(role(u)) && !/(Loft|Filler)$/.test(role(u)));
       const cc=bed ? { bed:BED_SIDE[((Math.round(bed.rot||0)%360)+360)%360], ward:w ? sideOfRot(w.rot) : null } : c;
       return cc && cc.bed ? bedName(h, cc) : 'As it is now'; }

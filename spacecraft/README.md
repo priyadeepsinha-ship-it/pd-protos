@@ -29,14 +29,18 @@ SpaceCraft is a home-interiors design canvas. A floor plan is traced, rooms are 
 | `prototype-4/agent/` | A small server-side design agent |
 | `prototype-4/external/` | v4 for visitors: society and flat, a first design in 3D, a conversation to change it |
 | `engine/` | The shared engine: the canvas run headless in Node, the design brief format, design checks, room budgets |
+| `engine/v3/` | SKU Creator V3's rulebook and builder: each unit built at request time from its layers (carcass, facade, accessories, front type, shade, board), run by `engine/layers.mjs` |
+| `engine/planner/` | The space planner: Claude looks at a home's plan and first design and suggests changes |
 
 ## What is not here
 
 This is a public copy. It leaves out:
 - every cost, margin, markup and discount, the pricing and quote code (`engine/quote.js`, `js/materials.js`,
   `js/kept_prices.js`, `js/budget_fit.js`, `js/quote_summary.js`, `js/hl_grades.js`) and the pricing policy;
-- the figures from delivered homes (each room's budget share, the kitchen kit's usage), sales trends and the
-  SKU Creator V2 catalogue export;
+- the figures from delivered homes (each room's budget share, the kitchen kit's usage, how many homes and pieces chose
+  each V3 module, front, board or fitting: V3's `board-use.json`, `module-links.json` and `front-chosen.json` are left
+  out, its rules keep the sizes homes bought without the counts), sales trends and the SKU Creator V2 catalogue export;
+- SKU prices and quote totals in the design notes (shown as ₹…); budgets and the budget rule stay;
 - makers' and vendors' photos, third-party 3D Warehouse models, and the 35 V2 models textured from store photos, which may not be republished;
 - customer homes, keys and the deployed build.
 

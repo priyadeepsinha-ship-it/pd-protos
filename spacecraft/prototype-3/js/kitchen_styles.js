@@ -490,8 +490,19 @@
   }
   // a backsplash, read from its words: tile, subway, hexagon, brick, patterned, glass, marble; the colour named in it
   const _splash={};
+  // the five kitchen styles' backsplashes (js/kitchen_build.js, 11 Dec 2026), by the words SKU Creator's style names them in:
+  // each drawn as the tile dado of that kind, to its true size; band, panel and overHood the parts js/kitchen_build.js draws
+  // on it (the printed band, the patterned panel behind the hob, the splash carried up over the hood)
+  const SPLASH_LOOK=[
+    [/finger til/, { kind:'kitkat', col:'#cbbfae', overHood:true }],
+    [/encaustic/, { kind:'encaustic', col:'#2f4f6b', ground:'#efe6d2', overHood:true }],
+    [/veined quartz slab/, { kind:'slab', col:'#e6dfd2', overHood:true }],
+    [/quartz slab/, { kind:'slab', col:'#d8d2c6', veins:2, overHood:true }],
+    [/square tiles?.*band/, { kind:'square', col:'#e4d6bb', band:'#8a2a24', panel:'ks_burnt_umber', overHood:true }],
+  ];
   function splashMat(text){
     text=String(text||'').toLowerCase(); if(_splash[text]) return _splash[text];
+    const look=SPLASH_LOOK.find(([re])=>re.test(text)); if(look) return (_splash[text]=dadoMat(null, null, look[1]));
     const col=/black/.test(text) ? '#232120' : /grey|gray/.test(text) ? '#8d9399' : /blue/.test(text) ? '#3d5f8f' : /beige/.test(text) ? '#d8c8aa' : /cream/.test(text) ? '#efe6d2' : /pastel/.test(text) ? '#e8d2cc' : '#f3f2ee';
     const glass=/glass/.test(text), marble=/marble/.test(text), pattern=/pattern/.test(text);
     const t=_canvasTex('splash:'+text, (x,S)=>{
@@ -528,15 +539,19 @@
     ks_burnt_umber:{ kind:'encaustic', col:'#2f4f6b', ground:'#efe6d2' },   // heritage: blue and cream encaustic
     ks_classic_blue:{ kind:'stack', col:'#9fb8c9' },               // coastal: soft blue long subway, stacked
     ks_moody_citrus:{ kind:'subway', col:'#3d3f42', grout:'#bfbab0' },      // industrial: charcoal subway, light grout
+    // the five kitchen styles (js/kitchen_build.js), as SKU Creator will send them once approved
+    ks_japandi_indian:{ kind:'kitkat', col:'#cbbfae', overHood:true }, ks_indian_classic:{ kind:'encaustic', col:'#2f4f6b', ground:'#efe6d2', overHood:true },
+    ks_modern_indian:{ kind:'slab', col:'#e6dfd2', overHood:true }, ks_minimal_indian:{ kind:'slab', col:'#d8d2c6', veins:2, overHood:true },
+    ks_simple_indian:{ kind:'square', col:'#e4d6bb', band:'#8a2a24', panel:'ks_burnt_umber', overHood:true },
   };
   const _rgb=h=>{ const n=parseInt(h.slice(1), 16); return [n>>16&255, n>>8&255, n&255]; }, _hex=a=>'#'+a.map(c=>Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0')).join('');
   const _tone=(h, k)=>_hex(_rgb(h).map(c=>k>=0 ? c+(255-c)*k : c*(1+k)));
   function dadoCanvas(W, H, draw){ const c=document.createElement('canvas'); c.width=W; c.height=H; const x=c.getContext('2d'); let seed=11; const rnd=()=>{ seed=(seed*16807)%2147483647; return seed/2147483647; }; draw(x, W, H, rnd);
     const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.anisotropy=8; if('colorSpace' in t) t.colorSpace=THREE.SRGBColorSpace; else if('encoding' in t) t.encoding=THREE.sRGBEncoding; return t; }
   const MMF=1/304.8;
-  function dadoMat(hex, styleId){
+  function dadoMat(hex, styleId, own){
     const base=/^#[0-9a-f]{6}$/i.test(hex||'') ? hex.toLowerCase() : '#c8bfb1';
-    const d=DADO_BY_STYLE[styleId] || { kind:'stack', col:_tone(base, 0.35) }, k=`${d.kind}|${d.col}|${d.ground||''}|${d.grout||''}`; if(_dado[k]) return _dado[k];
+    const d=own || DADO_BY_STYLE[styleId] || { kind:'stack', col:_tone(base, 0.35) }, k=`${d.kind}|${d.col}|${d.ground||''}|${d.grout||''}|${d.veins!=null ? d.veins : ''}|${d.band||''}|${d.panel||''}|${d.overHood ? 1 : ''}`; if(_dado[k]) return _dado[k];
     const col=d.col, grout=d.grout || _tone(col, -0.28), PX=2;   // 2 px to a mm
     let tex, tx, ty, rough=0.35, env=0.6;
     const tileRect=(x, X, Y, w, h, c, rnd, gl)=>{ x.fillStyle=_tone(c, (rnd()-0.5)*0.12); x.fillRect(X, Y, w, h);
@@ -550,7 +565,7 @@
           x.strokeStyle='rgba(0,0,0,0.08)'; x.lineWidth=2; x.strokeRect(X+1, Y+1, w-2, w-2); } }); }
     else if(d.kind==='slab'){ const W=600*PX/2, H=1200*PX/2; tx=600*MMF; ty=1200*MMF; rough=0.15; env=0.8;   // (1 px to a mm here: a slab is large)
       tex=dadoCanvas(W, H, (x, W, H, rnd)=>{ x.fillStyle=col; x.fillRect(0, 0, W, H); const vein=_tone(col, -0.45);
-        for(let v=0;v<6;v++){ let px=rnd()*W, py=-10, ang=Math.PI/2+(rnd()-0.5)*0.8; const w0=0.6+rnd()*1.6, a0=0.18+rnd()*0.3; x.lineCap='round';
+        for(let v=0;v<(d.veins!=null ? d.veins : 6);v++){ let px=rnd()*W, py=-10, ang=Math.PI/2+(rnd()-0.5)*0.8; const w0=0.6+rnd()*1.6, a0=0.18+rnd()*0.3; x.lineCap='round';
           for(let s2=0;s2<120 && py<H+10;s2++){ const nx=px+Math.cos(ang)*12, ny=py+Math.sin(ang)*12; ang+=(rnd()-0.5)*0.3; x.strokeStyle=`rgba(${_rgb(vein).join(',')},${a0.toFixed(2)})`; x.lineWidth=w0;
             for(const ox of [-W, 0, W]){ x.beginPath(); x.moveTo(px+ox, py); x.lineTo(nx+ox, ny); x.stroke(); } px=nx; py=ny; } }
         x.strokeStyle='rgba(0,0,0,0.12)'; x.lineWidth=1; x.strokeRect(0.5, 0.5, W-1, H-1); }); }
@@ -565,9 +580,12 @@
           x.strokeStyle=_tone(d.ground, -0.2); x.lineWidth=2; x.strokeRect(X+1, Y+1, s0-2, s0-2); } }); }
     else if(d.kind==='subway'){ const w=150*PX, h=75*PX, W=w*2, H=h*4; tx=W/PX*MMF; ty=H/PX*MMF; rough=0.22; env=0.8;
       tex=dadoCanvas(W, H, (x, W, H, rnd)=>{ x.fillStyle=grout; x.fillRect(0, 0, W, H); for(let r=0;r<4;r++) for(let i=-1;i<2;i++) tileRect(x, i*w+(r%2 ? w/2 : 0)+2, r*h+2, w-4, h-4, col, rnd, true); }); }
+    else if(d.kind==='square'){ const s0=300, W=s0*2; tx=ty=W*MMF; rough=0.16; env=0.7;   // glazed 300 mm squares, two by two (1 px to a mm)
+      tex=dadoCanvas(W, W, (x, W, H, rnd)=>{ x.fillStyle=grout; x.fillRect(0, 0, W, W); for(let r=0;r<2;r++) for(let i=0;i<2;i++) tileRect(x, i*s0+1.5, r*s0+1.5, s0-3, s0-3, col, rnd, true); }); }
     else { const w=75*PX, h=300*PX, n=6, W=w*n, H=h; tx=W/PX*MMF; ty=H/PX*MMF; rough=0.25; env=0.75;   // stack: long tiles upright in straight columns
       tex=dadoCanvas(W, H, (x, W, H, rnd)=>{ x.fillStyle=grout; x.fillRect(0, 0, W, H); for(let i=0;i<n;i++) tileRect(x, i*w+2, 2, w-4, h-4, col, rnd, true); }); }
     const m=new THREE.MeshStandardMaterial({ map:tex, roughness:rough, metalness:0 }); m.envMapIntensity=env; m.userData.tile=tx; m.userData.tileX=tx; m.userData.tileY=ty; m.userData.dado=true;
+    if(d.band){ m.userData.band=d.band; m.userData.ground=d.col; } if(d.panel) m.userData.panel=d.panel; if(d.overHood) m.userData.overHood=true;   // drawn by js/kitchen_build.js
     return (_dado[k]=m);
   }
 

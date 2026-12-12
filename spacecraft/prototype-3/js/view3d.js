@@ -52,11 +52,36 @@ function resize3D(){
 }
 function disposeScene(){
   if(!v3_scene) return;
-  v3_scene.traverse(o=>{ if(o.geometry&&o.geometry.dispose&&o.userData.temp) o.geometry.dispose(); });
+  const old=v3_scene;
+  old.traverse(o=>{ if(o.geometry&&o.geometry.dispose&&o.userData.temp) o.geometry.dispose(); });
   v3_scene=null;
+  setTimeout(()=>releaseScene(old), 0);   // once the next scene is built (callers rebuild in the same turn, or later)
+}
+// What the old scene drew and the next one doesn't use goes back to the GPU (10 Dec 2026: each rebuild kept about 52
+// geometries and 25 textures, the doors' reveals, wall units' boxes, the walls' canvas maps and normal maps, nobody's to
+// dispose). three.js uploads a disposed geometry, material or picture again if it is drawn again, so a cached model's
+// parts are safe; a render target's texture is not (its maker disposes it: js/look3d.js, js/fronts3d.js), nor the light.
+function sceneParts(sc){
+  const G=new Set(), M=new Set(), T=new Set(); if(!sc) return { G, M, T };
+  sc.traverse(o=>{ if(o.geometry) G.add(o.geometry);
+    (Array.isArray(o.material) ? o.material : o.material ? [o.material] : []).forEach(m=>{ M.add(m); for(const k in m){ const v=m[k]; if(v && v.isTexture) T.add(v); } }); });
+  if(sc.background && sc.background.isTexture) T.add(sc.background); if(sc.environment) T.add(sc.environment);
+  return { G, M, T };
+}
+function releaseScene(old){
+  const keep=sceneParts(v3_scene), was=sceneParts(old);
+  was.G.forEach(g=>{ if(!keep.G.has(g)) g.dispose(); });
+  was.M.forEach(m=>{ if(!keep.M.has(m)) m.dispose(); });
+  was.T.forEach(t=>{ if(!keep.T.has(t) && t!==v3_env && !t.isRenderTargetTexture && t.image) t.dispose(); });
 }
 
 function build3DScene(){
+  // a piece whose model is a file and not here yet is asked for, and drawn when it comes (js/editor.js needModels draws
+  // the view again): a role's piece (coffeeRound, tv, w_dining) placed when a home opened can be pointed at another model
+  // as the catalogue comes in, and nothing asked for that one (10 Dec 2026: TMP-LAKESIDE's centre table, dining table
+  // and TV were missing in 3D)
+  if(typeof needModels==='function' && typeof SKUS!=='undefined') try{ const want=[...new Set(layer.find('.sku').map(g=>g.getAttr('skuId')))].filter(id=>SKUS[id] && SKUS[id].lazy && !SKUS[id].proto && !(window.SC_MODEL_FAILS && SC_MODEL_FAILS[id]));
+    if(want.length) needModels(want); }catch(e){}
   // ---- read the current 2D layout (px -> ft; 2D y maps to 3D z) ----
   const rooms = layer.find('.room').map(r=>({ node:r,                 // node: the plan's own item, so a click in 3D selects it (js/edit3d.js)
     x:r.x()/FT, y:r.y()/FT, w:r.width()/FT, h:r.height()/FT, rtype:r.getAttr('rtype')||null, accent:r.getAttr('accent')||null, accent2:r.getAttr('accent2')||null, paint:r.getAttr('paint')||null,
@@ -358,7 +383,10 @@ function build3DScene(){
   // units over that wall (else 600 mm), cut down to the sill under a window. A kitchen style's backsplash where it names
   // one (js/kitchen_styles.js), else a tile dado matched to the kitchen's wall units (PD, 15 Nov 2026: "Can we also add a
   // tile dado specifically between where the kitchen base unit ends and where the wall cabinet at the bottom starts, and
-  // the wall behind that space?"; drawn, not priced: no dado tile is in the catalogue yet) ----
+  // the wall behind that space?"; drawn, not priced: no dado tile is in the catalogue yet). One tile over the whole kitchen
+  // (PD, 11 Dec 2026: "We don't have unified tiling in the dado in some design"): every wall's dado in the kitchen's one
+  // material, its style's backsplash where a counter in it names one, else the dado matched to its wall units ----
+  const dadoOf=new Map();   // a kitchen room: its one dado material
   if(window.SCStyles) mods.forEach(m=>{
     const def=MODULES[m.modType]; if(!def || def.d2!=='hlslab') return; const FN=(typeof FINISHES!=='undefined' ? FINISHES : {}), f=FN[m.finish] || null;   // FINISHES is not on window
     const r=((Math.round(m.rot)%360)+360)%360, side=r===0 ? 'T' : r===180 ? 'B' : r===90 ? 'R' : r===270 ? 'L' : null; if(!side) return;
@@ -383,8 +411,16 @@ function build3DScene(){
     const sx=side==='L' ? room.x+WALL_T/2+t/2 : room.x+room.w-WALL_T/2-t/2, sy=side==='T' ? room.y+WALL_T/2+t/2 : room.y+room.h-WALL_T/2-t/2;
     const cuts=room.ops.filter(o=>o.side===side && o.type==='window').map(o=>[o.c-o.w/2, o.c+o.w/2, Math.max(0, (o.sill||3)-top)]);
     const pts=[...new Set([a, b, ...cuts.flatMap(([p,q])=>[p,q]).filter(v=>v>a && v<b)])].sort((p,q)=>p-q);
-    const wallFin2=wallFin || allW.map(x=>FN[x.finish]).find(F=>F && F.col);
-    const base=f && f.splash ? SCStyles.splashMat(f.splash) : SCStyles.dadoMat(wallFin2 && wallFin2.col, f && f.style), tile=base.userData.tile, tX=base.userData.tileX||tile, tY=base.userData.tileY||tile;
+    if(!dadoOf.has(room)){
+      // the counters' style backsplash, the one most of the kitchen's counters name; else the wall units' commonest colour
+      const tally=xs=>{ const n=new Map(); xs.filter(Boolean).forEach(x=>n.set(x, (n.get(x)||0)+1)); return [...n.entries()].sort((a, b)=>b[1]-a[1]).map(e=>e[0])[0]; };
+      const slabs=mods.filter(x=>{ const d=MODULES[x.modType]; return d && d.d2==='hlslab' && inR(room, x); }).map(x=>FN[x.finish]).filter(Boolean);
+      const sp=tally(slabs.map(F=>F.splash).filter(Boolean).map(v=>JSON.stringify(v))), st=tally(slabs.map(F=>F.style));
+      const wcol=tally(allW.map(x=>(FN[x.finish]||{}).col));
+      const c0=sp ? SCStyles.splashMat(JSON.parse(sp)) : SCStyles.dadoMat(wcol || (wallFin && wallFin.col), st || (f && f.style)), b0=c0 && c0.clone();
+      if(b0) b0.userData=Object.assign({}, c0.userData, { dado:true });   // the look finds every piece of it (js/style3d.js); a copy, the shared one left as it is
+      dadoOf.set(room, b0); }
+    const base=dadoOf.get(room); if(!base) return; const tile=base.userData.tile, tX=base.userData.tileX||tile, tY=base.userData.tileY||tile;
     for(let i=0;i<pts.length-1;i++){
       const p=pts[i], q=pts[i+1], mid=(p+q)/2, cut=cuts.find(([u,v])=>mid>u && mid<v), h=Math.min(hMax, cut ? cut[2] : hMax), len=q-p; if(h<0.05 || len<0.05) continue;
       const mat=base.clone(); if(tile && base.map){ mat.map=base.map.clone(); mat.map.needsUpdate=true; mat.map.repeat.set(len/tX, h/tY); }
